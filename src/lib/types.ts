@@ -20,6 +20,8 @@
  * automatically (see computeTotals.equalSplitTransfer) — it is never stored.
  */
 
+import expenseSections from "../../shared/expense-sections.json";
+
 /** A single fixed expense line (name + amount). */
 export interface FixedExpense {
   id: string;
@@ -72,6 +74,17 @@ export const BUDGET_SECTION_KEYS = [
   "wifeDailyFromSalary",
   "wifeDailyFromSavings"
 ] as const;
+
+/** Expense buckets only (the two income fields are plain numbers). */
+export type ExpenseSectionKey = Exclude<
+  (typeof BUDGET_SECTION_KEYS)[number],
+  "husbandIncome" | "wifeIncome"
+>;
+
+/** The same six buckets, in the same order, are used by the Telegram sender. */
+const TIMESTAMPED_EXPENSE_KEYS = expenseSections.map(
+  (section) => section.key
+) as ExpenseSectionKey[];
 
 /**
  * Generic editable line item used by the reusable expense list component.
@@ -245,24 +258,18 @@ export function formatPeriod(
   return `${startText} - ${endText}`;
 }
 
-/** Expense arrays that carry line-item timestamps (income fields are numbers). */
-const TIMESTAMPED_EXPENSE_KEYS = [
-  "husbandFixed",
-  "wifeFixed",
-  "husbandDailyFromSalary",
-  "husbandDailyFromSavings",
-  "wifeDailyFromSalary",
-  "wifeDailyFromSavings"
-] as const;
-
-/** Editable fields only, so backfilling timestamps never looks like an edit. */
-function expenseFingerprint(item: Record<string, unknown>): string {
+/**
+ * Editable fields only, so backfilling timestamps never looks like an edit.
+ * Daily rows have no payment-status concept, matching `sameItem()` in the
+ * notification sender.
+ */
+function expenseFingerprint(item: Record<string, unknown>, includeStatus = true): string {
   return JSON.stringify({
     name: String(item.name ?? ""),
     amount: Number(item.amount) || 0,
     method: String(item.method ?? ""),
     date: String(item.date ?? ""),
-    checked: Boolean(item.checked)
+    checked: includeStatus ? Boolean(item.checked) : false
   });
 }
 
@@ -305,8 +312,9 @@ export function withExpenseTimestamps(
         : String(item.createdAt ?? stamp);
       // A drag-move lands in a different bucket: keep the original creation
       // time but count the move as an update.
+      const includeStatus = !key.includes("Daily");
       const changed = sameSection
-        ? expenseFingerprint(item) !== expenseFingerprint(sameSection)
+        ? expenseFingerprint(item, includeStatus) !== expenseFingerprint(sameSection, includeStatus)
         : Boolean(moved);
       const updatedAt = changed
         ? stamp

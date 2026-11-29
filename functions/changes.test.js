@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
+import expenseSections from "../shared/expense-sections.json";
 import changes from "./changes.js";
 
-const { buildActivityContent, buildContent, collectEvents, formatRupiah } = changes;
+const { SECTIONS, buildActivityContent, buildContent, collectEvents, formatRupiah } = changes;
+
+describe("shared expense sections", () => {
+  it("uses the same six keys as the app's timestamp stamper", () => {
+    expect(SECTIONS.map((section) => section.key)).toEqual(
+      expenseSections.map((section) => section.key)
+    );
+  });
+});
 
 const expense = (id, name, amount, method = "QRIS") => ({ id, name, amount, method });
 

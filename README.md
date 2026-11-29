@@ -125,6 +125,7 @@ the free Spark plan: no Cloud Functions and no credit card.
 | `.github/workflows/push-notifications.yml` | Free scheduled Action (every 2–3 minutes) that runs the sender. |
 | `functions/send-push.js` | Claims pending jobs and POSTs them to `https://api.telegram.org/bot<token>/sendMessage`. |
 | `functions/changes.js` | Pure diff/format helpers, reused by the sender. |
+| `shared/expense-sections.json` | Single source of truth for the six expense bucket keys, used by both the app and the sender. |
 
 #### What notifies
 

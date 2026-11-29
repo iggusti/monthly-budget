@@ -108,7 +108,8 @@ without a quota project.
 - `budget/{YYYY-MM}` — one document per 25th-to-24th period. Types and derived
   totals live in `src/lib/types.ts`; expense arrays are `husbandFixed`,
   `wifeFixed`, `husbandDailyFromSalary`, `husbandDailyFromSavings`,
-  `wifeDailyFromSalary`, `wifeDailyFromSavings`.
+  `wifeDailyFromSalary`, `wifeDailyFromSavings`. Their keys and labels live once
+  in `shared/expense-sections.json`; do not duplicate the list in app or sender.
 - Each expense line carries app-generated ISO `createdAt` / `updatedAt` fields
   (English names, identical in TypeScript and Firestore). `withExpenseTimestamps()`
   in `types.ts` is the single write-time stamper called by `saveBudget()`; it

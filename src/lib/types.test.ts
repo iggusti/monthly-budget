@@ -13,6 +13,7 @@ import {
   totalExpenses,
   toISODate,
   withExpenseTimestamps,
+  type DailyExpense,
   type MonthBudget
 } from "./types";
 
@@ -320,6 +321,24 @@ describe("withExpenseTimestamps", () => {
     const stamped = withExpenseTimestamps(before, after, now);
     expect(stamped.wifeDailyFromSalary[0].createdAt).toBe(now.toISOString());
     expect(stamped.wifeDailyFromSalary[0].updatedAt).toBe(now.toISOString());
+  });
+
+  it("ignores a daily checked toggle when stamping updatedAt", () => {
+    const item = {
+      id: "b",
+      name: "Kopi",
+      amount: 12000,
+      method: "Cash",
+      checked: false,
+      createdAt: created,
+      updatedAt: created
+    };
+    const before = budgetWith({ wifeDailyFromSalary: [item] });
+    const after = budgetWith({
+      wifeDailyFromSalary: [{ ...item, checked: true } as DailyExpense]
+    });
+    const stamped = withExpenseTimestamps(before, after, now);
+    expect(stamped.wifeDailyFromSalary[0].updatedAt).toBe(created);
   });
 
   it("keeps createdAt but refreshes updatedAt when a line moves section", () => {

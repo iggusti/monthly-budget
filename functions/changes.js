@@ -5,18 +5,20 @@
  * tested (and reasoned about) without credentials.
  */
 
+const expenseSections = require("../shared/expense-sections.json");
+
 /** Wall-clock zone used for every timestamp printed in a Telegram card. */
 const NOTIFICATION_TIME_ZONE = "Asia/Jakarta";
+const NOTIFICATION_LOCALE = "id-ID";
+const NOTIFICATION_DATE_OPTIONS = {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  timeZone: NOTIFICATION_TIME_ZONE
+};
 
-/** The six expense buckets, in the order the UI shows them. */
-const SECTIONS = [
-  { key: "husbandFixed", label: { id: "Pengeluaran tetap suami", en: "Husband fixed expenses" } },
-  { key: "wifeFixed", label: { id: "Pengeluaran tetap istri", en: "Wife fixed expenses" } },
-  { key: "husbandDailyFromSalary", label: { id: "Harian suami (gaji)", en: "Husband daily (salary)" } },
-  { key: "husbandDailyFromSavings", label: { id: "Harian suami (tabungan)", en: "Husband daily (savings)" } },
-  { key: "wifeDailyFromSalary", label: { id: "Harian istri (gaji)", en: "Wife daily (salary)" } },
-  { key: "wifeDailyFromSavings", label: { id: "Harian istri (tabungan)", en: "Wife daily (savings)" } }
-];
+/** Single source of truth, shared with `src/lib/types.ts`. */
+const SECTIONS = expenseSections;
 
 const TEXT = {
   id: {
@@ -149,25 +151,17 @@ function formatDate(value) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    timeZone: NOTIFICATION_TIME_ZONE
-  }).format(date);
+  return new Intl.DateTimeFormat(NOTIFICATION_LOCALE, NOTIFICATION_DATE_OPTIONS).format(date);
 }
 
 function formatTime(value) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
+  return new Intl.DateTimeFormat(NOTIFICATION_LOCALE, {
+    ...NOTIFICATION_DATE_OPTIONS,
     hour: "2-digit",
-    minute: "2-digit",
-    timeZone: NOTIFICATION_TIME_ZONE
+    minute: "2-digit"
   }).format(date);
 }
 
@@ -192,6 +186,12 @@ function eventsTimestamp(events, meta = {}) {
     .filter(Boolean)
     .sort();
   return stamps.length ? stamps[stamps.length - 1] : meta.createdAt || null;
+}
+
+/** Localised wording for the wife-to-husband transfer toggle. */
+function transferStatus(lang, event) {
+  const text = TEXT[lang];
+  return event?.received ? text.transferReceived : text.transferPending;
 }
 
 function sectionLabel(lang, section) {
@@ -274,7 +274,7 @@ function collectEvents(before, after) {
 function eventTitle(lang, type, event = {}) {
   const text = TEXT[lang];
   if (type === "month-delete") return text.monthDelete;
-  if (type === "transfer") return event.received ? text.transferReceived : text.transferPending;
+  if (type === "transfer") return transferStatus(lang, event);
   return text[type];
 }
 
@@ -315,7 +315,7 @@ function htmlForSingle(lang, monthTitle, event, meta) {
   }
 
   if (event.type === "transfer") {
-    const status = event.received ? text.transferReceived : text.transferPending;
+    const status = transferStatus(lang, event);
     return `${head}\n<b>${escapeHtml(status)}</b>\n\n${row(text.status, status)}\n\n${footer(lang, meta, timestamp)}`;
   }
 
@@ -363,7 +363,7 @@ function htmlForMany(lang, monthTitle, events, meta) {
 
   const lines = events.slice(0, 6).map((event, index) => {
     if (event.type === "transfer") {
-      const status = event.received ? text.transferReceived : text.transferPending;
+      const status = transferStatus(lang, event);
       return `${index + 1}. <b>${escapeHtml(status)}</b>`;
     }
     const label = event.type === "month-delete" ? text.monthDelete : eventTitle(lang, event.type, event);
@@ -456,7 +456,7 @@ function buildContent(lang, monthTitle, events, meta = {}) {
     }
 
     if (event.type === "transfer") {
-      const status = event.received ? text.transferReceived : text.transferPending;
+      const status = transferStatus(lang, event);
       return {
         title: status,
         body: `${monthTitle || ""}\n${status}`.replace(/^\n/, ""),

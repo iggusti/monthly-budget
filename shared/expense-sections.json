@@ -1,0 +1,8 @@
+[
+  { "key": "husbandFixed", "label": { "id": "Pengeluaran tetap suami", "en": "Husband fixed expenses" } },
+  { "key": "wifeFixed", "label": { "id": "Pengeluaran tetap istri", "en": "Wife fixed expenses" } },
+  { "key": "husbandDailyFromSalary", "label": { "id": "Harian suami (gaji)", "en": "Husband daily (salary)" } },
+  { "key": "husbandDailyFromSavings", "label": { "id": "Harian suami (tabungan)", "en": "Husband daily (savings)" } },
+  { "key": "wifeDailyFromSalary", "label": { "id": "Harian istri (gaji)", "en": "Wife daily (salary)" } },
+  { "key": "wifeDailyFromSavings", "label": { "id": "Harian istri (tabungan)", "en": "Wife daily (savings)" } }
+]
