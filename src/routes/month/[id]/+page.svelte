@@ -431,6 +431,17 @@
     else toastError(t("toast.saveFailed"));
     return saved;
   }
+
+  const SKELETON_SECTIONS = [
+    { rows: 1, check: false, daily: false, footer: false, plan: false },
+    { rows: 1, check: false, daily: false, footer: false, plan: false },
+    { rows: 4, check: true, daily: false, footer: true, plan: false },
+    { rows: 4, check: true, daily: false, footer: true, plan: false },
+    { rows: 3, check: false, daily: true, footer: true, plan: true },
+    { rows: 3, check: false, daily: true, footer: true, plan: false },
+    { rows: 2, check: false, daily: true, footer: true, plan: true },
+    { rows: 2, check: false, daily: true, footer: true, plan: false }
+  ];
 </script>
 
 {#snippet lockButton(locked: boolean)}
@@ -492,11 +503,14 @@
     <div class="header-meta">
       {#if loading}
         <div class="header-titleblock">
-          <Skeleton width="220px" height="1.85rem" />
-          <Skeleton width="160px" height="1.1rem" />
+          <Skeleton width="210px" height="1.86rem" />
+          <div class="period-skel-row">
+            <Skeleton width="165px" height="1.28rem" />
+            <Skeleton width="22px" height="22px" radius="var(--radius-xs)" />
+          </div>
         </div>
         <div class="header-actions">
-          <Skeleton width="130px" height="2.4rem" radius="var(--radius-sm)" />
+          <Skeleton width="128px" height="2.15rem" radius="var(--radius-pill)" />
         </div>
       {:else}
         <div class="header-titleblock">
@@ -519,83 +533,11 @@
   </div>
 
   {#if loading}
-    <div class="summary-row" aria-hidden="true">
-      {#each ["income", "split", "expense", "savings"] as tone}
-        <div class="stat-card {tone}">
-          <Skeleton width="65%" height="1.1rem" style="margin-bottom:0.5rem;" />
-          <Skeleton width="85%" height="1.7rem" style="margin-bottom:0.4rem;" />
-          <Skeleton width="100%" height="0.95rem" />
-          <Skeleton width="55%" height="0.95rem" style="margin-top:0.2rem;" />
-        </div>
-      {/each}
-    </div>
-
-    <div class="chart-section" aria-hidden="true">
-      <div class="chart-header">
-        <Skeleton width="200px" height="1.44rem" />
-      </div>
-      <div class="charts-grid">
-        {#each [{ bars: 3, h: [0.9, 0.58, 0.39], labelLines: 1 }, { bars: 5, h: [0.89, 0.7, 0.53, 0.37, 0.24], labelLines: 4 }] as chart}
-          <div class="bar-chart">
-            <div class="bar-chart-head">
-              <Skeleton width="55%" height="1.5rem" />
-              <Skeleton width="72px" height="1.5rem" />
-            </div>
-            <div class="bar-chart-plot">
-              {#each chart.h as barHeight}
-                <div class="bar-col">
-                  <div class="bar-col-track">
-                    <Skeleton
-                      width="100%"
-                      radius="8px 8px 0 0"
-                      style="height:{barHeight * 100}%;max-width:62px;"
-                    />
-                  </div>
-                </div>
-              {/each}
-            </div>
-            <div class="bar-chart-labels">
-              {#each Array(chart.bars) as _}
-                <div class="bar-label-skeleton">
-                  {#each Array(chart.labelLines) as _, lineIndex}
-                    <div class="bar-label-line" class:extra={chart.labelLines === 4 && lineIndex === 3}>
-                      <Skeleton width="90%" height="var(--bar-label-skeleton-line)" style="margin:0 auto;max-width:60px;" />
-                    </div>
-                  {/each}
-                </div>
-              {/each}
-            </div>
-            <div class="bar-legend">
-              <span class="legend-chip">
-                <Skeleton width="12px" height="12px" radius="4px" />
-                <Skeleton width="34px" height="1.2rem" />
-              </span>
-              <span class="legend-chip">
-                <Skeleton width="12px" height="12px" radius="4px" />
-                <Skeleton width="34px" height="1.2rem" />
-              </span>
-            </div>
-          </div>
-        {/each}
-      </div>
-      <div class="chart-note">
-        <Skeleton circle size={18} />
-        <div class="chart-note-body" style="flex:1;">
-          {#each [[100, 92, 64], [100, 96, 88, 58], [100, 90, 52]] as lineWidths}
-            <div class="chart-note-lines">
-              {#each lineWidths as width, lineIndex}
-                <div class="chart-note-line" class:extra={lineIndex > 0}>
-                  <Skeleton width="{width}%" height="1.31rem" />
-                </div>
-              {/each}
-            </div>
-          {/each}
-        </div>
-      </div>
-    </div>
+    <BudgetSummaryCards loading={true} />
+    <BudgetCharts loading={true} />
 
     <div class="sections" aria-hidden="true">
-      {#each [1, 1, 4, 4, 3, 3, 2, 2] as rowCount, sectionIndex}
+      {#each SKELETON_SECTIONS as sec}
         <div class="section-skeleton">
           <div class="section-skeleton-head">
             <Skeleton width="28px" height="28px" radius="7px" />
@@ -603,13 +545,22 @@
             <Skeleton width="76px" height="1.1rem" />
             <Skeleton width="28px" height="28px" radius="var(--radius-sm)" />
           </div>
-          {#each Array(rowCount) as _}
+          {#each Array(sec.rows) as _}
             <div class="section-skeleton-row">
               <div class="section-skeleton-left">
-                {#if sectionIndex === 2 || sectionIndex === 3}
+                {#if sec.check || sec.daily}
+                  <Skeleton width="22px" height="22px" radius="6px" />
+                {/if}
+                {#if sec.check}
                   <Skeleton width="18px" height="18px" radius="5px" />
                 {/if}
-                <Skeleton width="45%" height="1.2rem" />
+                <div class="section-skeleton-name">
+                  <Skeleton width="48%" height="1.2rem" />
+                  {#if sec.daily}
+                    <Skeleton width="58px" height="1.05rem" radius="var(--radius-xs)" />
+                    <Skeleton width="74px" height="1.05rem" radius="var(--radius-pill)" />
+                  {/if}
+                </div>
               </div>
               <div class="section-skeleton-right">
                 <Skeleton width="68px" height="1.2rem" />
@@ -618,6 +569,32 @@
               </div>
             </div>
           {/each}
+          {#if sec.footer}
+            <div class="section-skeleton-footer" class:stackable={sec.check}>
+              <Skeleton width="108px" height="1.05rem" />
+              {#if sec.check}
+                <div class="section-skeleton-footer-stats">
+                  <Skeleton width="82px" height="1.2rem" />
+                  <Skeleton width="124px" height="1.02rem" />
+                </div>
+              {:else}
+                <Skeleton width="86px" height="1.15rem" />
+              {/if}
+            </div>
+          {/if}
+          {#if sec.plan}
+            <div class="section-skeleton-note plan">
+              <Skeleton width="112px" height="1.12rem" />
+              <Skeleton width="86px" height="1.12rem" />
+            </div>
+            <div class="section-skeleton-note">
+              <div class="section-skeleton-note-copy">
+                <Skeleton width="98px" height="1.12rem" />
+                <Skeleton width="132px" height="1.02rem" />
+              </div>
+              <Skeleton width="86px" height="1.12rem" />
+            </div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -945,6 +922,7 @@
   .back-btn:hover { color: var(--text-primary); background: var(--bg-muted); transform: translateX(-3px); }
   .header-meta { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 0; }
   .header-titleblock { display: flex; flex: 1 1 auto; flex-direction: column; gap: 0.1rem; min-width: 0; }
+  .period-skel-row { display: flex; align-items: center; gap: 0.45rem; }
   .page-title { font-size: 1.55rem; letter-spacing: -0.02em; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .header-actions { display: flex; flex: 0 0 auto; justify-content: flex-end; }
   .upcoming-daily-notice { margin: 0; padding: 0.75rem 1rem; font-size: 0.8rem; color: var(--text-secondary); background: var(--accent-gold-light); border: 1px solid var(--accent-gold); border-radius: var(--radius-md); }
@@ -981,29 +959,6 @@
   .lock-notice p { margin: 0.15rem 0 0; color: var(--text-secondary); font-size: var(--fs-body); }
   .lock-notice .lock-btn { flex-shrink: 0; }
 
-  /* Skeleton layouts */
-  .summary-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; min-width: 0; }
-  .stat-card { min-width: 0; background: var(--surface); border: 1px solid var(--surface-border); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; box-shadow: var(--shadow-sm); }
-  .stat-card.split { background: linear-gradient(135deg, var(--accent-teal-light), var(--surface)); border-color: color-mix(in srgb, var(--accent-teal) 35%, transparent); }
-
-  .chart-section { min-width: 0; background: var(--surface); border: 1px solid var(--surface-border); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; box-shadow: var(--shadow-sm); }
-  .chart-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1.1rem; flex-wrap: wrap; }
-  .charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; min-width: 0; }
-  .bar-chart { display: flex; flex-direction: column; min-width: 0; }
-  .bar-chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.85rem; }
-  .bar-chart-plot { position: relative; display: flex; align-items: flex-end; justify-content: space-around; gap: 0.75rem; height: 210px; min-width: 0; padding: 0.5rem 0.25rem 0; }
-  .bar-col { display: flex; align-items: flex-end; justify-content: center; flex: 1; min-width: 0; height: 100%; max-width: 96px; }
-  .bar-col-track { position: relative; width: 100%; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
-  .bar-chart-labels { display: flex; justify-content: space-around; gap: 0.75rem; min-width: 0; padding: 0 0.25rem; margin-top: 0.55rem; }
-  .bar-label-skeleton { --bar-label-skeleton-line: 0.825rem; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
-  .bar-label-line.extra { display: none; }
-  .bar-legend { display: flex; gap: 1rem; margin-top: 0.85rem; justify-content: center; }
-  .legend-chip { display: inline-flex; align-items: center; gap: 0.35rem; }
-  .chart-note { display: flex; gap: 0.6rem; margin-top: 1.25rem; padding: 0.85rem 1rem; background: var(--bg-muted); border-radius: var(--radius-md); }
-  .chart-note-body { display: flex; flex-direction: column; gap: 0.35rem; }
-  .chart-note-lines { display: flex; flex-direction: column; }
-  .chart-note-line.extra { display: none; }
-
   .sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; min-width: 0; align-items: start; }
 
   .section-skeleton { background: var(--surface); border: 1px solid var(--surface-border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-sm); }
@@ -1011,7 +966,22 @@
   .section-skeleton-row { display: flex; align-items: center; justify-content: space-between; gap: 0.85rem; padding: 0.7rem 1.25rem; border-bottom: 1px solid var(--bg-muted); }
   .section-skeleton-row:last-child { border-bottom: none; }
   .section-skeleton-left { display: flex; align-items: center; gap: 0.6rem; flex: 1; min-width: 0; }
+  .section-skeleton-name { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; flex: 1; min-width: 0; }
   .section-skeleton-right { display: flex; align-items: center; gap: 0.6rem; flex-shrink: 0; }
+  .section-skeleton-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    padding: 0.7rem 1.25rem; background: var(--bg-muted);
+    border-top: 1px solid var(--surface-border);
+    border-left: 4px solid var(--surface-border);
+  }
+  .section-skeleton-footer-stats { display: flex; align-items: baseline; gap: 0.6rem; }
+  .section-skeleton-note {
+    display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+    padding: 0.55rem 1.25rem; border-top: 1px solid var(--surface-border);
+    background: var(--bg-muted);
+  }
+  .section-skeleton-note.plan { background: transparent; border-top-style: dashed; }
+  .section-skeleton-note-copy { display: flex; flex-direction: column; gap: 0.12rem; }
 
   .search-empty {
     display: flex; flex-direction: column; align-items: center; gap: 0.4rem;
@@ -1034,30 +1004,23 @@
   .clear-filter-btn:hover { background: var(--accent-gold-light); color: var(--text-primary); border-color: var(--accent-gold); }
   .clear-filter-icon { width: 1rem; height: 1rem; flex-shrink: 0; }
 
-  @media (min-width: 769px) {
-    .bar-label-skeleton { --bar-label-skeleton-line: 0.925rem; }
-  }
-
   @media (max-width: 1000px) {
-    .summary-row { grid-template-columns: repeat(2, 1fr); }
     .sections { grid-template-columns: 1fr; }
-    .charts-grid { grid-template-columns: 1fr; }
   }
 
   @media (max-width: 768px) {
     .page { padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px)); }
     .header-meta { gap: 0.75rem; }
     .header-actions > button { padding: 0.5rem 0.8rem; }
-    .summary-row { grid-template-columns: 1fr; }
-    .charts-grid { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
-    .chart-section { padding: 1rem 0.85rem; }
-    .bar-chart-plot { height: 180px; gap: 0.25rem; padding-left: 0; padding-right: 0; }
-    .bar-chart-labels { gap: 0.25rem; padding-left: 0; padding-right: 0; }
-    .bar-label-line.extra, .chart-note-line.extra { display: block; }
-    .bar-col { max-width: none; }
+    .section-skeleton-footer.stackable { flex-direction: column; align-items: flex-start; gap: 0.4rem; padding-top: 0.8rem; padding-bottom: 0.85rem; }
     .back-text { display: none; }
     .back-btn { padding: 0.4rem 0.5rem; font-size: 1rem; }
     .save-state { display: none; }
     .page-title { font-size: 1.3rem; }
+  }
+
+  @media (max-width: 640px) {
+    .section-skeleton-row { padding: 0.7rem 1rem; gap: 0.6rem; }
+    .section-skeleton-right { gap: 0.5rem; }
   }
 </style>

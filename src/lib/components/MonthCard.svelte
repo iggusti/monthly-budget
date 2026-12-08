@@ -3,6 +3,7 @@
   import { highlightSegments } from "#lib/search";
   import { monthLabel } from "#lib/period";
   import { lang, t } from "#lib/i18n.svelte";
+  import Skeleton from "#lib/components/Skeleton.svelte";
 
   export interface MonthMatch {
     id: string;
@@ -11,112 +12,144 @@
   }
 
   interface Props {
-    id: string;
+    loading?: boolean;
+    id?: string;
     budget?: MonthBudget;
-    totals: MonthTotals | null;
-    exists: boolean;
-    isCurrent: boolean;
-    isPast: boolean;
-    isUpcoming: boolean;
-    searchActive: boolean;
-    searchQuery: string;
-    matches: MonthMatch[];
-    onCreateMonth: (id: string) => void;
+    totals?: MonthTotals | null;
+    exists?: boolean;
+    isCurrent?: boolean;
+    isPast?: boolean;
+    isUpcoming?: boolean;
+    searchActive?: boolean;
+    searchQuery?: string;
+    matches?: MonthMatch[];
+    onCreateMonth?: (id: string) => void;
   }
 
   let {
-    id,
+    loading = false,
+    id = "",
     budget,
-    totals,
-    exists,
-    isCurrent,
-    isPast,
-    isUpcoming,
-    searchActive,
-    searchQuery,
-    matches,
-    onCreateMonth
+    totals = null,
+    exists = false,
+    isCurrent = false,
+    isPast = false,
+    isUpcoming = false,
+    searchActive = false,
+    searchQuery = "",
+    matches = [],
+    onCreateMonth = () => {}
   }: Props = $props();
 
   const locale = $derived(lang.value === "id" ? "id-ID" : "en-US");
   const periodText = $derived(budget?.period || "25th → 24th");
 </script>
 
-<div
-  class="month-card"
-  id="month-{id}"
-  class:current={isCurrent}
-  class:exists={exists}
-  class:past={exists && isPast}
->
-  <a
-    href="/month/{id}"
-    class="card-link"
-    onclick={(e) => {
-      if (!exists) {
-        e.preventDefault();
-        onCreateMonth(id);
-      }
-    }}
-  >
-    <div class="card-top">
-      <div class="card-titleblock">
-        <span class="card-month">{monthLabel(id, locale)}</span>
-        <span class="card-period">{periodText}</span>
+{#if loading}
+  <div class="month-card" aria-hidden="true">
+    <div class="card-link">
+      <div class="card-top">
+        <div class="card-titleblock">
+          <Skeleton width="110px" height="1.26rem" />
+          <Skeleton width="92px" height="1.1rem" />
+        </div>
+        <Skeleton width="54px" height="1.4rem" radius="var(--radius-pill)" />
       </div>
-      {#if searchActive}
-        <span class="card-badge match">{matches.length}</span>
-      {:else if isCurrent && exists}
-        <span class="card-badge current">{t("dashboard.active")}</span>
-      {:else if isUpcoming}
-        <span class="card-badge upcoming">{t("dashboard.upcoming")}</span>
-      {:else if isPast && exists}
-        <span class="card-badge past">{t("dashboard.past")}</span>
-      {:else}
-        <span class="card-badge new">{t("dashboard.new")}</span>
-      {/if}
-    </div>
-
-    {#if searchActive}
-      <ul class="card-matches">
-        {#each matches as match (match.id + match.section)}
-          <li class="card-match">
-            <span class="card-match-section">{match.section}</span>
-            <span class="card-match-name">
-              {#each highlightSegments(match.name, searchQuery) as segment}{#if segment.match}<mark>{segment.text}</mark>{:else}{segment.text}{/if}{/each}
-            </span>
-          </li>
-        {/each}
-      </ul>
-    {:else if exists && totals}
       <div class="card-expenses">
         <div class="card-person">
-          <span class="card-person-label">{t("dashboard.expense")}</span>
-          <span class="card-person-value">{formatCurrency(totalExpenses(totals))}</span>
+          <Skeleton width="56px" height="1.08rem" />
+          <Skeleton width="84px" height="1.35rem" />
         </div>
         <div class="card-groups">
-          <div class="card-group">
-            <span class="card-group-title">{t("common.husband")}</span>
-            <div class="card-group-row"><span>{t("common.fixed")}</span><b class="blue">{formatCurrency(totals.husbandFixedTotal)}</b></div>
-            <div class="card-group-row"><span>{t("common.salary")}</span><b class="blue">{formatCurrency(totals.husbandDailyFromSalaryTotal)}</b></div>
-            <div class="card-group-row"><span>{t("common.savings")}</span><b class="blue">{formatCurrency(totals.husbandDailyFromSavingsTotal)}</b></div>
-          </div>
-          <div class="card-group">
-            <span class="card-group-title">{t("common.wife")}</span>
-            <div class="card-group-row"><span>{t("common.fixed")}</span><b class="rose">{formatCurrency(totals.wifeFixedTotal)}</b></div>
-            <div class="card-group-row"><span>{t("common.salary")}</span><b class="rose">{formatCurrency(totals.wifeDailyFromSalaryTotal)}</b></div>
-            <div class="card-group-row"><span>{t("common.savings")}</span><b class="rose">{formatCurrency(totals.wifeDailyFromSavingsTotal)}</b></div>
-          </div>
+          {#each Array(2) as _}
+            <div class="card-group">
+              <Skeleton width="50px" height="1.02rem" style="margin-bottom:0.3rem;" />
+              <div class="card-group-row"><Skeleton width="44px" height="1.14rem" /><Skeleton width="72px" height="1.14rem" /></div>
+              <div class="card-group-row"><Skeleton width="52px" height="1.14rem" /><Skeleton width="72px" height="1.14rem" /></div>
+              <div class="card-group-row"><Skeleton width="48px" height="1.14rem" /><Skeleton width="72px" height="1.14rem" /></div>
+            </div>
+          {/each}
         </div>
       </div>
-    {:else}
-      <div class="card-empty">
-        <span class="card-empty-icon">+</span>
-        <span>{t("dashboard.noBudgetYetTap")}</span>
+    </div>
+  </div>
+{:else}
+  <div
+    class="month-card"
+    id="month-{id}"
+    class:current={isCurrent}
+    class:exists={exists}
+    class:past={exists && isPast}
+  >
+    <a
+      href="/month/{id}"
+      class="card-link"
+      onclick={(e) => {
+        if (!exists) {
+          e.preventDefault();
+          onCreateMonth(id);
+        }
+      }}
+    >
+      <div class="card-top">
+        <div class="card-titleblock">
+          <span class="card-month">{monthLabel(id, locale)}</span>
+          <span class="card-period">{periodText}</span>
+        </div>
+        {#if searchActive}
+          <span class="card-badge match">{matches.length}</span>
+        {:else if isCurrent && exists}
+          <span class="card-badge current">{t("dashboard.active")}</span>
+        {:else if isUpcoming}
+          <span class="card-badge upcoming">{t("dashboard.upcoming")}</span>
+        {:else if isPast && exists}
+          <span class="card-badge past">{t("dashboard.past")}</span>
+        {:else}
+          <span class="card-badge new">{t("dashboard.new")}</span>
+        {/if}
       </div>
-    {/if}
-  </a>
-</div>
+
+      {#if searchActive}
+        <ul class="card-matches">
+          {#each matches as match (match.id + match.section)}
+            <li class="card-match">
+              <span class="card-match-section">{match.section}</span>
+              <span class="card-match-name">
+                {#each highlightSegments(match.name, searchQuery) as segment}{#if segment.match}<mark>{segment.text}</mark>{:else}{segment.text}{/if}{/each}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {:else if exists && totals}
+        <div class="card-expenses">
+          <div class="card-person">
+            <span class="card-person-label">{t("dashboard.expense")}</span>
+            <span class="card-person-value">{formatCurrency(totalExpenses(totals))}</span>
+          </div>
+          <div class="card-groups">
+            <div class="card-group">
+              <span class="card-group-title">{t("common.husband")}</span>
+              <div class="card-group-row"><span>{t("common.fixed")}</span><b class="blue">{formatCurrency(totals.husbandFixedTotal)}</b></div>
+              <div class="card-group-row"><span>{t("common.salary")}</span><b class="blue">{formatCurrency(totals.husbandDailyFromSalaryTotal)}</b></div>
+              <div class="card-group-row"><span>{t("common.savings")}</span><b class="blue">{formatCurrency(totals.husbandDailyFromSavingsTotal)}</b></div>
+            </div>
+            <div class="card-group">
+              <span class="card-group-title">{t("common.wife")}</span>
+              <div class="card-group-row"><span>{t("common.fixed")}</span><b class="rose">{formatCurrency(totals.wifeFixedTotal)}</b></div>
+              <div class="card-group-row"><span>{t("common.salary")}</span><b class="rose">{formatCurrency(totals.wifeDailyFromSalaryTotal)}</b></div>
+              <div class="card-group-row"><span>{t("common.savings")}</span><b class="rose">{formatCurrency(totals.wifeDailyFromSavingsTotal)}</b></div>
+            </div>
+          </div>
+        </div>
+      {:else}
+        <div class="card-empty">
+          <span class="card-empty-icon">+</span>
+          <span>{t("dashboard.noBudgetYetTap")}</span>
+        </div>
+      {/if}
+    </a>
+  </div>
+{/if}
 
 <style>
   .month-card {
@@ -126,6 +159,7 @@
     transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
   }
   .month-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--surface-border); transition: height var(--dur-base) var(--ease-out); }
+  .month-card.exists:hover,
   .month-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); }
   .month-card:active { transform: translateY(-1px) scale(0.995); }
   .month-card:hover::before { height: 4px; }

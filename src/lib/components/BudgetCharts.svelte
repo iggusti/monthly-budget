@@ -4,6 +4,7 @@
   import { formatCurrency } from "#lib/types";
   import { splitEmphasis } from "#lib/emphasis";
   import { lang, t } from "#lib/i18n.svelte";
+  import Skeleton from "#lib/components/Skeleton.svelte";
 
   interface ChartBar {
     key: string;
@@ -15,31 +16,33 @@
   }
 
   interface Props {
-    incomeBars: ChartBar[];
-    expenseBars: ChartBar[];
-    totalIncome: number;
-    husbandIncome: number;
-    wifeIncome: number;
-    totalExpense: number;
-    totalFixedExpenses: number;
-    balanceAfterFixed: number;
-    dailyFromSalaryTotal: number;
-    dailyFromSavingsTotal: number;
-    isNarrow: boolean;
+    loading?: boolean;
+    incomeBars?: ChartBar[];
+    expenseBars?: ChartBar[];
+    totalIncome?: number;
+    husbandIncome?: number;
+    wifeIncome?: number;
+    totalExpense?: number;
+    totalFixedExpenses?: number;
+    balanceAfterFixed?: number;
+    dailyFromSalaryTotal?: number;
+    dailyFromSavingsTotal?: number;
+    isNarrow?: boolean;
   }
 
   let {
-    incomeBars,
-    expenseBars,
-    totalIncome,
-    husbandIncome,
-    wifeIncome,
-    totalExpense,
-    totalFixedExpenses,
-    balanceAfterFixed,
-    dailyFromSalaryTotal,
-    dailyFromSavingsTotal,
-    isNarrow
+    loading = false,
+    incomeBars = [],
+    expenseBars = [],
+    totalIncome = 0,
+    husbandIncome = 0,
+    wifeIncome = 0,
+    totalExpense = 0,
+    totalFixedExpenses = 0,
+    balanceAfterFixed = 0,
+    dailyFromSalaryTotal = 0,
+    dailyFromSavingsTotal = 0,
+    isNarrow = false
   }: Props = $props();
 
   let activeBars = $state<{ income: string | null; expense: string | null }>({ income: null, expense: null });
@@ -70,191 +73,256 @@
   }
 </script>
 
-<div class="chart-section" in:fly={motionFly(10, MOTION.slow, 90)}>
-  <div class="chart-header">
-    <span class="chart-title">{t("month.chartTitle")}</span>
-  </div>
-
-  <div class="charts-grid">
-    <div class="bar-chart">
-      <div class="bar-chart-head">
-        <span class="bar-chart-title">{t("month.chartIncomeTitle")}</span>
-        <span class="bar-chart-total">{formatCurrency(totalIncome)}</span>
-      </div>
-      <div class="bar-chart-plot" aria-label={t("month.chartIncomeAria")}>
-        {#each incomeBars as bar, i (bar.key)}
-          <div
-            class="bar-col"
-            class:combined={bar.combined}
-            style:--bar-index={i}
-            role="button"
-            tabindex="0"
-            aria-pressed={activeBars.income === `income-${i}`}
-            aria-label={`${bar.label}: ${t("common.husband")} ${formatCurrency(bar.husband)}, ${t("common.wife")} ${formatCurrency(bar.wife)}, ${t("common.total")} ${formatCurrency(bar.total)}`}
-            onclick={() => toggleBar("income", `income-${i}`)}
-            onkeydown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                toggleBar("income", `income-${i}`);
-              }
-            }}
-          >
-            <div class="bar-col-track">
-              <div class="bar-stack" style:height={`${(bar.total / incomeMax) * 100}%`}>
-                <span class="bar-value">{isNarrow ? formatCompactIDR(bar.total) : formatCurrency(bar.total)}</span>
-                <div class="bar-fill">
-                  <div class="bar-seg blue" style:height={`${bar.total ? (bar.husband / bar.total) * 100 : 0}%`} title={`${t("common.husband")}: ${formatCurrency(bar.husband)}`}>
-                    {#if bar.husband > 0 && bar.wife > 0}
-                      <span class="bar-seg-value">{formatInBarIDR(bar.husband)}</span>
-                    {/if}
+{#if loading}
+  <div class="chart-section" aria-hidden="true">
+    <div class="chart-header">
+      <Skeleton width="200px" height="1.35rem" />
+    </div>
+    <div class="charts-grid">
+      {#each [{ bars: 3, h: [0.9, 0.58, 0.39], labelLines: 1 }, { bars: 5, h: [0.89, 0.7, 0.53, 0.37, 0.24], labelLines: 4 }] as chart}
+        <div class="bar-chart">
+          <div class="bar-chart-head">
+            <Skeleton width="55%" height="1.23rem" />
+            <Skeleton width="78px" height="1.42rem" />
+          </div>
+          <div class="bar-chart-plot">
+            {#each chart.h as barHeight}
+              <div class="bar-col">
+                <div class="bar-col-track">
+                  <div class="bar-stack-skel" style:height={`${barHeight * 100}%`}>
+                    <Skeleton width="44px" height="0.88rem" style="position:absolute;bottom:calc(100% + 0.15rem);left:50%;transform:translateX(-50%);" />
+                    <Skeleton width="100%" height="100%" radius="8px 8px 0 0" />
                   </div>
-                  <div class="bar-seg rose" style:height={`${bar.total ? (bar.wife / bar.total) * 100 : 0}%`} title={`${t("common.wife")}: ${formatCurrency(bar.wife)}`}>
-                    {#if bar.husband > 0 && bar.wife > 0}
-                      <span class="bar-seg-value">{formatInBarIDR(bar.wife)}</span>
-                    {/if}
+                </div>
+              </div>
+            {/each}
+          </div>
+          <div class="bar-chart-labels">
+            {#each Array(chart.bars) as _}
+              <div class="bar-label-skeleton">
+                {#each Array(chart.labelLines) as _, lineIndex}
+                  <div class="bar-label-line" class:extra={chart.labelLines === 4 && lineIndex === 3}>
+                    <Skeleton width="90%" height="var(--bar-label-skeleton-line)" style="margin:0 auto;max-width:60px;" />
+                  </div>
+                {/each}
+              </div>
+            {/each}
+          </div>
+          <div class="bar-legend">
+            <span class="legend-chip">
+              <Skeleton width="12px" height="12px" radius="4px" />
+              <Skeleton width="38px" height="1.14rem" />
+            </span>
+            <span class="legend-chip">
+              <Skeleton width="12px" height="12px" radius="4px" />
+              <Skeleton width="34px" height="1.14rem" />
+            </span>
+          </div>
+        </div>
+      {/each}
+    </div>
+    <div class="chart-note">
+      <Skeleton circle size={18} />
+      <div class="chart-note-body" style="flex:1;">
+        {#each [[100, 92, 64], [100, 96, 88, 58], [100, 90, 52]] as lineWidths}
+          <div class="chart-note-lines">
+            {#each lineWidths as width, lineIndex}
+              <div class="chart-note-line" class:extra={lineIndex > 0}>
+                <Skeleton width="{width}%" height="1.31rem" />
+              </div>
+            {/each}
+          </div>
+        {/each}
+      </div>
+    </div>
+  </div>
+{:else}
+  <div class="chart-section" in:fly={motionFly(10, MOTION.slow, 90)}>
+    <div class="chart-header">
+      <span class="chart-title">{t("month.chartTitle")}</span>
+    </div>
+
+    <div class="charts-grid">
+      <div class="bar-chart">
+        <div class="bar-chart-head">
+          <span class="bar-chart-title">{t("month.chartIncomeTitle")}</span>
+          <span class="bar-chart-total">{formatCurrency(totalIncome)}</span>
+        </div>
+        <div class="bar-chart-plot" aria-label={t("month.chartIncomeAria")}>
+          {#each incomeBars as bar, i (bar.key)}
+            <div
+              class="bar-col"
+              class:combined={bar.combined}
+              style:--bar-index={i}
+              role="button"
+              tabindex="0"
+              aria-pressed={activeBars.income === `income-${i}`}
+              aria-label={`${bar.label}: ${t("common.husband")} ${formatCurrency(bar.husband)}, ${t("common.wife")} ${formatCurrency(bar.wife)}, ${t("common.total")} ${formatCurrency(bar.total)}`}
+              onclick={() => toggleBar("income", `income-${i}`)}
+              onkeydown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  toggleBar("income", `income-${i}`);
+                }
+              }}
+            >
+              <div class="bar-col-track">
+                <div class="bar-stack" style:height={`${(bar.total / incomeMax) * 100}%`}>
+                  <span class="bar-value">{isNarrow ? formatCompactIDR(bar.total) : formatCurrency(bar.total)}</span>
+                  <div class="bar-fill">
+                    <div class="bar-seg blue" style:height={`${bar.total ? (bar.husband / bar.total) * 100 : 0}%`} title={`${t("common.husband")}: ${formatCurrency(bar.husband)}`}>
+                      {#if bar.husband > 0 && bar.wife > 0}
+                        <span class="bar-seg-value">{formatInBarIDR(bar.husband)}</span>
+                      {/if}
+                    </div>
+                    <div class="bar-seg rose" style:height={`${bar.total ? (bar.wife / bar.total) * 100 : 0}%`} title={`${t("common.wife")}: ${formatCurrency(bar.wife)}`}>
+                      {#if bar.husband > 0 && bar.wife > 0}
+                        <span class="bar-seg-value">{formatInBarIDR(bar.wife)}</span>
+                      {/if}
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
-        {/each}
+          {/each}
+        </div>
+        <div class="bar-chart-labels">
+          {#each incomeBars as bar, i (bar.key)}
+            <span class="bar-label" class:combined={bar.combined} style:--bar-index={i}>{bar.label}</span>
+          {/each}
+        </div>
+        <div class="bar-legend animate-stagger">
+          <span class="legend-chip"><span class="legend-dot blue"></span>{t("common.husband")}</span>
+          <span class="legend-chip"><span class="legend-dot rose"></span>{t("common.wife")}</span>
+        </div>
       </div>
-      <div class="bar-chart-labels">
-        {#each incomeBars as bar, i (bar.key)}
-          <span class="bar-label" class:combined={bar.combined} style:--bar-index={i}>{bar.label}</span>
-        {/each}
-      </div>
-      <div class="bar-legend animate-stagger">
-        <span class="legend-chip"><span class="legend-dot blue"></span>{t("common.husband")}</span>
-        <span class="legend-chip"><span class="legend-dot rose"></span>{t("common.wife")}</span>
-      </div>
-    </div>
 
-    <div class="bar-chart">
-      <div class="bar-chart-head">
-        <span class="bar-chart-title">{t("month.chartExpenseTitle")}</span>
-        <span class="bar-chart-total">{formatCurrency(totalExpense)}</span>
-      </div>
-      <div class="bar-chart-plot" aria-label={t("month.chartExpenseAria")}>
-        {#each expenseBars as bar, i (bar.key)}
-          <div
-            class="bar-col"
-            style:--bar-index={i}
-            role="button"
-            tabindex="0"
-            aria-pressed={activeBars.expense === `expense-${i}`}
-            aria-label={`${bar.label}: ${t("common.husband")} ${formatCurrency(bar.husband)}, ${t("common.wife")} ${formatCurrency(bar.wife)}, ${t("common.total")} ${formatCurrency(bar.total)}`}
-            onclick={() => toggleBar("expense", `expense-${i}`)}
-            onkeydown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                toggleBar("expense", `expense-${i}`);
-              }
-            }}
-          >
-            <div class="bar-col-track">
-              <div class="bar-stack" style:height={`${(bar.total / expenseMax) * 100}%`}>
-                <span class="bar-value">{isNarrow ? formatCompactIDR(bar.total) : formatCurrency(bar.total)}</span>
-                <div class="bar-fill">
-                  <div class="bar-seg blue" style:height={`${bar.total ? (bar.husband / bar.total) * 100 : 0}%`} title={`${t("common.husband")}: ${formatCurrency(bar.husband)}`}>
-                    {#if bar.husband > 0 && bar.wife > 0}
-                      <span class="bar-seg-value">{formatInBarIDR(bar.husband)}</span>
-                    {/if}
-                  </div>
-                  <div class="bar-seg rose" style:height={`${bar.total ? (bar.wife / bar.total) * 100 : 0}%`} title={`${t("common.wife")}: ${formatCurrency(bar.wife)}`}>
-                    {#if bar.husband > 0 && bar.wife > 0}
-                      <span class="bar-seg-value">{formatInBarIDR(bar.wife)}</span>
-                    {/if}
+      <div class="bar-chart">
+        <div class="bar-chart-head">
+          <span class="bar-chart-title">{t("month.chartExpenseTitle")}</span>
+          <span class="bar-chart-total">{formatCurrency(totalExpense)}</span>
+        </div>
+        <div class="bar-chart-plot" aria-label={t("month.chartExpenseAria")}>
+          {#each expenseBars as bar, i (bar.key)}
+            <div
+              class="bar-col"
+              style:--bar-index={i}
+              role="button"
+              tabindex="0"
+              aria-pressed={activeBars.expense === `expense-${i}`}
+              aria-label={`${bar.label}: ${t("common.husband")} ${formatCurrency(bar.husband)}, ${t("common.wife")} ${formatCurrency(bar.wife)}, ${t("common.total")} ${formatCurrency(bar.total)}`}
+              onclick={() => toggleBar("expense", `expense-${i}`)}
+              onkeydown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  toggleBar("expense", `expense-${i}`);
+                }
+              }}
+            >
+              <div class="bar-col-track">
+                <div class="bar-stack" style:height={`${(bar.total / expenseMax) * 100}%`}>
+                  <span class="bar-value">{isNarrow ? formatCompactIDR(bar.total) : formatCurrency(bar.total)}</span>
+                  <div class="bar-fill">
+                    <div class="bar-seg blue" style:height={`${bar.total ? (bar.husband / bar.total) * 100 : 0}%`} title={`${t("common.husband")}: ${formatCurrency(bar.husband)}`}>
+                      {#if bar.husband > 0 && bar.wife > 0}
+                        <span class="bar-seg-value">{formatInBarIDR(bar.husband)}</span>
+                      {/if}
+                    </div>
+                    <div class="bar-seg rose" style:height={`${bar.total ? (bar.wife / bar.total) * 100 : 0}%`} title={`${t("common.wife")}: ${formatCurrency(bar.wife)}`}>
+                      {#if bar.husband > 0 && bar.wife > 0}
+                        <span class="bar-seg-value">{formatInBarIDR(bar.wife)}</span>
+                      {/if}
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
-          </div>
-        {/each}
+          {/each}
+        </div>
+        <div class="bar-chart-labels">
+          {#each expenseBars as bar, i (bar.key)}
+            <span class="bar-label" class:combined={bar.key === "allTotal" || bar.key === "fixedSalary"} style:--bar-index={i}>{bar.label}</span>
+          {/each}
+        </div>
+        <div class="bar-legend animate-stagger">
+          <span class="legend-chip"><span class="legend-dot blue"></span>{t("common.husband")}</span>
+          <span class="legend-chip"><span class="legend-dot rose"></span>{t("common.wife")}</span>
+        </div>
       </div>
-      <div class="bar-chart-labels">
-        {#each expenseBars as bar, i (bar.key)}
-          <span class="bar-label" class:combined={bar.key === "allTotal" || bar.key === "fixedSalary"} style:--bar-index={i}>{bar.label}</span>
-        {/each}
-      </div>
-      <div class="bar-legend animate-stagger">
-        <span class="legend-chip"><span class="legend-dot blue"></span>{t("common.husband")}</span>
-        <span class="legend-chip"><span class="legend-dot rose"></span>{t("common.wife")}</span>
+    </div>
+
+    <div class="sr-only">
+      <table>
+        <caption>{t("month.chartDataTable")}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t("expense.nameLabel")}</th>
+            <th scope="col">{t("common.husband")}</th>
+            <th scope="col">{t("common.wife")}</th>
+            <th scope="col">{t("common.total")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="rowgroup" colspan="4">{t("month.chartIncomeTitle")}</th></tr>
+          {#each incomeBars as bar (bar.key)}
+            <tr>
+              <th scope="row">{bar.label}</th>
+              <td>{formatCurrency(bar.husband)}</td>
+              <td>{formatCurrency(bar.wife)}</td>
+              <td>{formatCurrency(bar.total)}</td>
+            </tr>
+          {/each}
+          <tr><th scope="rowgroup" colspan="4">{t("month.chartExpenseTitle")}</th></tr>
+          {#each expenseBars as bar (bar.key)}
+            <tr>
+              <th scope="row">{bar.label}</th>
+              <td>{formatCurrency(bar.husband)}</td>
+              <td>{formatCurrency(bar.wife)}</td>
+              <td>{formatCurrency(bar.total)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="chart-note">
+      <span class="chart-note-icon">💡</span>
+      <div class="chart-note-body">
+        {#snippet conclusion(text: string)}
+          {#each splitEmphasis(text) as run}
+            {#if run.strong}<strong>{run.text}</strong>{:else}{run.text}{/if}
+          {/each}
+        {/snippet}
+        <p>
+          {@render conclusion(
+            t("month.chartConclusionIncome", {
+              income: formatCurrency(totalIncome),
+              husband: formatCurrency(husbandIncome),
+              wife: formatCurrency(wifeIncome)
+            })
+          )}
+        </p>
+        <p>
+          {@render conclusion(
+            t("month.chartConclusionSplit", {
+              fixed: formatCurrency(totalFixedExpenses),
+              salary: formatCurrency(dailyFromSalaryTotal),
+              remaining: formatCurrency(Math.max(balanceAfterFixed - dailyFromSalaryTotal, 0))
+            })
+          )}
+        </p>
+        <p>
+          {@render conclusion(
+            t("month.chartConclusionSavings", {
+              total: formatCurrency(totalExpense),
+              savings: formatCurrency(dailyFromSavingsTotal)
+            })
+          )}
+        </p>
       </div>
     </div>
   </div>
-
-  <div class="sr-only">
-    <table>
-      <caption>{t("month.chartDataTable")}</caption>
-      <thead>
-        <tr>
-          <th scope="col">{t("expense.nameLabel")}</th>
-          <th scope="col">{t("common.husband")}</th>
-          <th scope="col">{t("common.wife")}</th>
-          <th scope="col">{t("common.total")}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr><th scope="rowgroup" colspan="4">{t("month.chartIncomeTitle")}</th></tr>
-        {#each incomeBars as bar (bar.key)}
-          <tr>
-            <th scope="row">{bar.label}</th>
-            <td>{formatCurrency(bar.husband)}</td>
-            <td>{formatCurrency(bar.wife)}</td>
-            <td>{formatCurrency(bar.total)}</td>
-          </tr>
-        {/each}
-        <tr><th scope="rowgroup" colspan="4">{t("month.chartExpenseTitle")}</th></tr>
-        {#each expenseBars as bar (bar.key)}
-          <tr>
-            <th scope="row">{bar.label}</th>
-            <td>{formatCurrency(bar.husband)}</td>
-            <td>{formatCurrency(bar.wife)}</td>
-            <td>{formatCurrency(bar.total)}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-
-  <div class="chart-note">
-    <span class="chart-note-icon">💡</span>
-    <div class="chart-note-body">
-      {#snippet conclusion(text: string)}
-        {#each splitEmphasis(text) as run}
-          {#if run.strong}<strong>{run.text}</strong>{:else}{run.text}{/if}
-        {/each}
-      {/snippet}
-      <p>
-        {@render conclusion(
-          t("month.chartConclusionIncome", {
-            income: formatCurrency(totalIncome),
-            husband: formatCurrency(husbandIncome),
-            wife: formatCurrency(wifeIncome)
-          })
-        )}
-      </p>
-      <p>
-        {@render conclusion(
-          t("month.chartConclusionSplit", {
-            fixed: formatCurrency(totalFixedExpenses),
-            salary: formatCurrency(dailyFromSalaryTotal),
-            remaining: formatCurrency(Math.max(balanceAfterFixed - dailyFromSalaryTotal, 0))
-          })
-        )}
-      </p>
-      <p>
-        {@render conclusion(
-          t("month.chartConclusionSavings", {
-            total: formatCurrency(totalExpense),
-            savings: formatCurrency(dailyFromSavingsTotal)
-          })
-        )}
-      </p>
-    </div>
-  </div>
-</div>
+{/if}
 
 <style>
   .chart-section { min-width: 0; background: var(--surface); border: 1px solid var(--surface-border); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; box-shadow: var(--shadow-sm); }
@@ -294,12 +362,21 @@
     animation-delay: calc(var(--bar-index, 0) * var(--bar-stagger) + var(--bar-start) + 120ms);
   }
   .bar-label.combined { color: var(--text-primary); font-weight: 800; }
+  .bar-label-skeleton {
+    --bar-label-skeleton-line: 0.825rem;
+    flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center;
+  }
+  .bar-label-line { width: 100%; }
+  .bar-label-line.extra { display: none; }
 
-  .bar-stack {
+  .bar-stack,
+  .bar-stack-skel {
     width: 100%; max-width: 62px; min-height: 3px;
     display: flex; flex-direction: column;
-    position: relative; transition: height var(--dur-slower) var(--ease-in-out);
+    position: relative;
   }
+  .bar-stack { transition: height var(--dur-slower) var(--ease-in-out); }
+
   @keyframes barRise {
     from { transform: scaleY(0); }
     to { transform: scaleY(1); }
@@ -362,8 +439,13 @@
   .chart-note-icon { font-size: 1.1rem; flex-shrink: 0; }
   .chart-note-body { display: flex; flex-direction: column; gap: 0.35rem; }
   .chart-note-body p { margin: 0; }
+  .chart-note-lines { display: flex; flex-direction: column; }
+  .chart-note-line.extra { display: none; }
   .chart-note-body strong { color: var(--text-primary); font-weight: 700; font-variant-numeric: tabular-nums; }
 
+  @media (min-width: 769px) {
+    .bar-label-skeleton { --bar-label-skeleton-line: 0.925rem; }
+  }
   @media (max-width: 1000px) {
     .charts-grid { grid-template-columns: 1fr; }
   }
@@ -372,6 +454,7 @@
     .chart-section { padding: 1rem 0.85rem; }
     .bar-chart-plot { height: 180px; gap: 0.25rem; padding-left: 0; padding-right: 0; }
     .bar-chart-labels { gap: 0.25rem; padding-left: 0; padding-right: 0; }
+    .bar-label-line.extra, .chart-note-line.extra { display: block; }
     .bar-col { max-width: none; }
     .bar-label { max-width: none; font-size: 0.66rem; }
     .bar-value { font-size: 0.52rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

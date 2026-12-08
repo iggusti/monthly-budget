@@ -435,7 +435,7 @@
 <div class="page">
   {#snippet filterSkeletonField(labelWidth: string)}
     <div class="filter-field">
-      <Skeleton width={labelWidth} height="1.2rem" />
+      <Skeleton width={labelWidth} height="1.125rem" />
       <Skeleton width="100%" height="2.25rem" radius="var(--radius-sm)" />
     </div>
   {/snippet}
@@ -451,21 +451,27 @@
     </p>
   </div>
 
+  {#if loading}
+    <TrendChart loading={true} {budgets} />
+  {:else if budgets.length >= 2 && !searchActive}
+    <TrendChart {budgets} />
+  {/if}
+
   <div class="overview-slot">
   {#if loading}
     <div class="overview" aria-hidden="true" out:fade={motionFade(MOTION.fast)}>
       <div class="overview-head">
-        <Skeleton width="90px" height="1rem" />
-        <Skeleton width="120px" height="0.88rem" />
-        <Skeleton circle size={28} style="margin-left:auto;" />
+        <Skeleton width="90px" height="1.35rem" />
+        <Skeleton width="120px" height="1.17rem" />
+        <Skeleton circle size={30} style="margin-left:auto;" />
       </div>
       <div class="overview-body" class:collapsed={!overviewExpanded}>
         <div class="overview-body-clip">
           {#each Array(8) as _}
             <div class="overview-item">
-              <Skeleton width="60%" height="1.05rem" />
-              <Skeleton width="80%" height="1.7rem" />
-              <Skeleton width="70%" height="1.1rem" />
+              <Skeleton width="60%" height="1.02rem" />
+              <Skeleton width="80%" height="1.65rem" />
+              <Skeleton width="70%" height="1.05rem" />
             </div>
           {/each}
         </div>
@@ -553,10 +559,6 @@
     </div>
   {/if}
   </div>
-
-  {#if !loading && budgets.length >= 2 && !searchActive}
-    <TrendChart {budgets} />
-  {/if}
 
   <div class="section-label" in:fly={motionFly(10, MOTION.slow, 90)}>
     <span>{t("dashboard.budgetPeriods")}</span>
@@ -657,7 +659,7 @@
         <Skeleton width="100%" height="3.5rem" radius="var(--radius-md)" style="max-width:420px;" />
       </div>
       <div class="filter-toggle">
-        <Skeleton width="72px" height="0.95rem" />
+        <Skeleton width="72px" height="1.2rem" />
       </div>
       <div class="filter-row skeleton">
         {@render filterSkeletonField("64px")}
@@ -666,7 +668,7 @@
         {@render filterSkeletonField("72px")}
         {@render filterSkeletonField("46px")}
         {@render filterSkeletonField("40px")}
-        <div class="filter-clear"><Skeleton width="56px" height="1.1rem" /></div>
+        <div class="filter-clear"><Skeleton width="56px" height="1.25rem" /></div>
       </div>
     </div>
   {/if}
@@ -674,33 +676,7 @@
   {#if loading}
     <div class="months-grid" aria-hidden="true" bind:this={monthsGridEl}>
       {#each Array(monthLimit) as _}
-        <div class="month-card">
-          <div class="card-link">
-            <div class="card-top">
-              <div class="card-titleblock">
-                <Skeleton width="110px" height="1.25rem" />
-                <Skeleton width="90px" height="1.15rem" />
-              </div>
-              <Skeleton width="52px" height="1.4rem" radius="999px" />
-            </div>
-            <div class="card-expenses">
-              <div class="card-person">
-                <Skeleton width="60px" height="1.1rem" />
-                <Skeleton width="80px" height="1.4rem" />
-              </div>
-              <div class="card-groups">
-                {#each Array(2) as _}
-                  <div class="card-group">
-                    <Skeleton width="50px" height="1.05rem" style="margin-bottom:0.3rem;" />
-                    <div class="card-group-row"><Skeleton width="45px" height="1.2rem" /><Skeleton width="70px" height="1.2rem" /></div>
-                    <div class="card-group-row"><Skeleton width="55px" height="1.2rem" /><Skeleton width="70px" height="1.2rem" /></div>
-                    <div class="card-group-row"><Skeleton width="50px" height="1.2rem" /><Skeleton width="70px" height="1.2rem" /></div>
-                  </div>
-                {/each}
-              </div>
-            </div>
-          </div>
-        </div>
+        <MonthCard loading={true} />
       {/each}
     </div>
   {:else}
@@ -771,34 +747,17 @@
     </div>
   {/if}
 
-  {#if !loading}
-    <BackupPanel
-      {budgets}
-      {exportingPdf}
-      {restorePreview}
-      onDownload={downloadBackup}
-      onExportPdf={exportPdf}
-      onSelectImportFile={restoreBackup}
-      onCancelRestore={() => (restorePreview = null)}
-      onConfirmRestore={confirmRestore}
-    />
-  {:else}
-    <section class="backup-panel" aria-hidden="true">
-      <div class="backup-copy">
-        <Skeleton width="150px" height="1.44rem" />
-        <div style="margin-top:0.2rem;">
-          <Skeleton width="280px" height="1.25rem" />
-          <div class="backup-copy-extra"><Skeleton width="240px" height="1.25rem" /></div>
-        </div>
-        <Skeleton width="220px" height="1.15rem" style="margin-top:0.15rem;" />
-      </div>
-      <div class="backup-actions">
-        {#each [152, 144, 142, 148] as width}
-          <Skeleton width="{width}px" height="2.225rem" radius="var(--radius-sm)" />
-        {/each}
-      </div>
-    </section>
-  {/if}
+  <BackupPanel
+    {loading}
+    {budgets}
+    {exportingPdf}
+    {restorePreview}
+    onDownload={downloadBackup}
+    onExportPdf={exportPdf}
+    onSelectImportFile={restoreBackup}
+    onCancelRestore={() => (restorePreview = null)}
+    onConfirmRestore={confirmRestore}
+  />
 </div>
 
 {#if loading}
@@ -982,21 +941,6 @@
   .toggle-btn:hover { background: var(--surface); border-color: var(--accent-gold); color: var(--accent-gold-ink); }
   .toggle-arrow { font-size: 0.8rem; line-height: 1; }
 
-  /* Skeleton card styling (mirrors MonthCard.svelte) */
-  .month-card {
-    position: relative; background: var(--surface); border: 1px solid var(--surface-border);
-    border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-sm);
-    display: flex; flex-direction: column;
-  }
-  .card-link { padding: 1.15rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; flex: 1; }
-  .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; min-height: 4.5rem; }
-  .card-titleblock { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
-  .card-expenses { display: flex; flex-direction: column; gap: 0.85rem; min-width: 0; }
-  .card-person { display: flex; align-items: baseline; justify-content: space-between; background: linear-gradient(135deg, var(--accent-teal-light), var(--surface)); border-radius: var(--radius-md); padding: 0.45rem 0.7rem; }
-  .card-groups { display: flex; flex-direction: column; gap: 0.5rem; }
-  .card-group { min-width: 0; background: var(--bg-muted); border-radius: var(--radius-sm); padding: 0.5rem 0.7rem; }
-  .card-group-row { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; padding: 0.12rem 0; }
-
   .empty-state { text-align: center; padding: 4rem 2rem; background: var(--surface); border: 1px dashed var(--surface-border); border-radius: var(--radius-xl); }
   .empty-icon { font-size: 2.25rem; display: block; margin-bottom: 1rem; color: var(--text-tertiary); animation: popIn var(--dur-slow) var(--ease-spring) backwards, floaty 4s var(--ease-in-out) 0.45s infinite; }
   .empty-state h3 { font-size: 1rem; font-weight: 700; margin-bottom: 0.4rem; }
@@ -1013,14 +957,8 @@
   .info-dot.teal { background: var(--accent-teal); }
   .info-dot.gold { background: var(--accent-gold); }
 
-  .backup-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem 1.5rem; padding: 1.1rem 1.5rem; background: var(--surface); border: 1px solid var(--surface-border); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); }
-  .backup-copy { flex: 1 1 280px; min-width: 0; }
-  .backup-actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .backup-copy-extra { display: block; }
-
   @media (max-width: 1000px) {
     .overview-body-clip { grid-template-columns: repeat(2, 1fr); }
-    .backup-copy-extra { display: none; }
     .filter-row { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
     .filter-field:nth-child(1) { grid-row: 1; grid-column: 1; }
     .filter-field:nth-child(2) { grid-row: 1; grid-column: 2; }
@@ -1032,25 +970,18 @@
   }
 
   @media (max-width: 768px) {
-    .card-link { gap: 0.6rem; }
-    .card-top { min-height: auto; }
-    .card-expenses { gap: 0.6rem; }
     .filter-toggle { display: inline-flex; }
     .filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; }
     .filter-row.collapsed { display: none; }
     .filter-row.skeleton { display: none; }
     .filter-field { flex: 1 1 45%; grid-row: auto; grid-column: auto; }
     .filter-clear { flex: 1 1 100%; grid-row: auto; grid-column: auto; }
-    .backup-copy-extra { display: block; }
   }
 
   @media (max-width: 640px) {
     .overview-body-clip { grid-template-columns: 1fr; }
     .months-grid { grid-template-columns: 1fr; }
     .hero { padding: 2rem 0 1rem; }
-    .backup-panel { display: block; padding: 1rem; }
-    .backup-copy { margin-bottom: 0.9rem; }
-    .backup-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
   }
 
   @media (prefers-reduced-motion: reduce) {
