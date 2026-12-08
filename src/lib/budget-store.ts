@@ -4,8 +4,55 @@ import {
   NOTIFICATIONS_COLLECTION,
   getFirestoreApi
 } from "./firebase";
+import { ensureAuthSession } from "./auth";
+import { network } from "./offline.svelte";
 import { normalizeBudget, withExpenseTimestamps, type MonthBudget } from "./types";
 import { logActivity } from "./activity";
+
+export interface SaveBudgetOptions {
+  /** Set `false` for multi-month backup restores (logs one summary activity instead). */
+  notify?: boolean;
+}
+
+/**
+ * Lightweight cache of stored month IDs (chronological, oldest first) so
+ * month-to-month navigation does not re-fetch every full budget document on
+ * each click.
+ */
+let cachedMonthIds: string[] | null = null;
+
+function rememberMonthIds(ids: Iterable<string>): string[] {
+  const sorted = [...new Set(ids)].sort();
+  cachedMonthIds = sorted;
+  return sorted;
+}
+
+function addCachedMonthId(id: string): void {
+  if (!cachedMonthIds) return;
+  if (!cachedMonthIds.includes(id)) {
+    cachedMonthIds = [...cachedMonthIds, id].sort();
+  }
+}
+
+function removeCachedMonthId(id: string): void {
+  if (!cachedMonthIds) return;
+  cachedMonthIds = cachedMonthIds.filter((entry) => entry !== id);
+}
+
+/**
+ * Resolve a Firestore write cleanly even while offline: when `persistentLocalCache`
+ * is active, `setDoc` writes to IndexedDB right away and only resolves its
+ * returned promise once the server acknowledges it.
+ */
+async function awaitWriteOrOfflineQueue(writePromise: Promise<unknown>): Promise<void> {
+  if (!network.online) {
+    void writePromise.catch((error) => {
+      console.error("Deferred offline write failed:", error);
+    });
+    return;
+  }
+  await writePromise;
+}
 
 /**
  * Queue one push job for the scheduled sender. This is best-effort: a failed
@@ -26,16 +73,18 @@ async function enqueueNotification(job: {
         ? crypto.randomUUID()
         : Math.random().toString(36).slice(2);
     const id = `${job.monthId}-${Date.now()}-${random}`;
-    await setDoc(doc(db, NOTIFICATIONS_COLLECTION, id), {
-      ...job,
-      kind: "budget",
-      outcome: "success",
-      action: job.action || "budget.save",
-      detail: job.detail || "",
-      createdAt: new Date().toISOString(),
-      status: "pending",
-      attempts: 0
-    });
+    await awaitWriteOrOfflineQueue(
+      setDoc(doc(db, NOTIFICATIONS_COLLECTION, id), {
+        ...job,
+        kind: "budget",
+        outcome: "success",
+        action: job.action || "budget.save",
+        detail: job.detail || "",
+        createdAt: new Date().toISOString(),
+        status: "pending",
+        attempts: 0
+      })
+    );
   } catch (error) {
     console.error("Failed to queue push notification:", error);
     await logActivity({
@@ -51,14 +100,17 @@ async function enqueueNotification(job: {
 
 /** Normalise query results into budgets, newest first. */
 function toBudgetList(docs: { id: string; data: () => Partial<MonthBudget> }[]): MonthBudget[] {
-  return docs
+  const list = docs
     .map((entry) => normalizeBudget(entry.id, entry.data()))
     .sort((a, b) => b.id.localeCompare(a.id));
+  rememberMonthIds(list.map((entry) => entry.id));
+  return list;
 }
 
 /** Fetch a single month budget. Returns an empty (normalised) budget when missing. */
 export async function fetchBudget(id: string): Promise<MonthBudget> {
   try {
+    await ensureAuthSession();
     const { db, doc, getDoc } = await getFirestoreApi();
     const snapshot = await getDoc(doc(db, BUDGET_COLLECTION, id));
     if (snapshot.exists()) {
@@ -80,6 +132,7 @@ export async function fetchBudget(id: string): Promise<MonthBudget> {
  */
 export async function budgetExists(id: string): Promise<boolean> {
   try {
+    await ensureAuthSession();
     await auth.authStateReady();
     const { db, doc, getDoc } = await getFirestoreApi();
     const snapshot = await getDoc(doc(db, BUDGET_COLLECTION, id));
@@ -93,6 +146,7 @@ export async function budgetExists(id: string): Promise<boolean> {
 /** Fetch every stored budget, newest first. */
 export async function fetchAllBudgets(): Promise<MonthBudget[]> {
   try {
+    await ensureAuthSession();
     const { db, collection, getDocs } = await getFirestoreApi();
     const snapshot = await getDocs(collection(db, BUDGET_COLLECTION));
     return toBudgetList(snapshot.docs);
@@ -100,6 +154,16 @@ export async function fetchAllBudgets(): Promise<MonthBudget[]> {
     console.error("Failed to load budgets:", error);
     return [];
   }
+}
+
+/**
+ * Return stored month ids in chronological order (oldest first), reusing the
+ * in-memory cache populated by previous fetches/subscriptions when available.
+ */
+export async function fetchMonthIds(forceRefresh = false): Promise<string[]> {
+  if (!forceRefresh && cachedMonthIds) return cachedMonthIds;
+  const budgets = await fetchAllBudgets();
+  return rememberMonthIds(budgets.map((entry) => entry.id));
 }
 
 /**
@@ -111,11 +175,13 @@ export async function subscribeBudget(
   id: string,
   onChange: (_budget: MonthBudget) => void
 ): Promise<() => void> {
+  await ensureAuthSession();
   const { db, doc, onSnapshot } = await getFirestoreApi();
   return onSnapshot(
     doc(db, BUDGET_COLLECTION, id),
     (snapshot) => {
       if (snapshot.exists()) {
+        addCachedMonthId(id);
         onChange(normalizeBudget(id, snapshot.data() as Partial<MonthBudget>));
       } else {
         onChange(normalizeBudget(id, undefined));
@@ -131,6 +197,7 @@ export async function subscribeBudget(
 export async function subscribeAllBudgets(
   onChange: (_budgets: MonthBudget[]) => void
 ): Promise<() => void> {
+  await ensureAuthSession();
   const { db, collection, onSnapshot } = await getFirestoreApi();
   return onSnapshot(
     collection(db, BUDGET_COLLECTION),
@@ -150,8 +217,12 @@ export async function subscribeAllBudgets(
  * device that made the change. A failed write is reported to Telegram as an
  * activity card, while the caller shows the matching toast.
  */
-export async function saveBudget(budget: MonthBudget): Promise<void> {
-  const uid = auth.currentUser?.uid ?? null;
+export async function saveBudget(
+  budget: MonthBudget,
+  options: SaveBudgetOptions = {}
+): Promise<void> {
+  const uid = (await ensureAuthSession()) ?? auth.currentUser?.uid ?? null;
+  const shouldNotify = options.notify !== false;
   try {
     const { db, doc, getDoc, setDoc } = await getFirestoreApi();
     const ref = doc(db, BUDGET_COLLECTION, budget.id);
@@ -174,16 +245,19 @@ export async function saveBudget(budget: MonthBudget): Promise<void> {
       },
       now
     );
-    await setDoc(ref, payload, { merge: true });
+    await awaitWriteOrOfflineQueue(setDoc(ref, payload, { merge: true }));
+    addCachedMonthId(budget.id);
 
-    await enqueueNotification({
-      monthId: budget.id,
-      before,
-      after: payload as unknown as Record<string, unknown>,
-      editorUid: uid,
-      action: "budget.save",
-      detail: budget.title || budget.id
-    });
+    if (shouldNotify) {
+      await enqueueNotification({
+        monthId: budget.id,
+        before,
+        after: payload as unknown as Record<string, unknown>,
+        editorUid: uid,
+        action: "budget.save",
+        detail: budget.title || budget.id
+      });
+    }
   } catch (error) {
     await logActivity({
       action: "budget.save",
@@ -197,9 +271,80 @@ export async function saveBudget(budget: MonthBudget): Promise<void> {
   }
 }
 
+/**
+ * Atomically apply a partial budget update against the latest server document
+ * via a Firestore transaction when online, falling back to `saveBudget()` when
+ * offline. Prevents two spouses editing different sections at the same time
+ * from overwriting each other's lists.
+ */
+export async function mutateBudget(
+  id: string,
+  mutator: (latest: MonthBudget) => MonthBudget,
+  fallbackCurrent: MonthBudget
+): Promise<MonthBudget> {
+  const uid = (await ensureAuthSession()) ?? auth.currentUser?.uid ?? null;
+  if (!network.online) {
+    const next = mutator(fallbackCurrent);
+    await saveBudget(next);
+    return next;
+  }
+
+  try {
+    const { db, doc, runTransaction } = await getFirestoreApi();
+    const ref = doc(db, BUDGET_COLLECTION, id);
+
+    const { before, payload } = await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      const rawBefore = snapshot.exists() ? (snapshot.data() as Record<string, unknown>) : null;
+      const base = rawBefore ? normalizeBudget(id, rawBefore as Partial<MonthBudget>) : fallbackCurrent;
+      const updated = mutator(base);
+      const now = new Date();
+      const stamped = withExpenseTimestamps(
+        rawBefore ? normalizeBudget(id, rawBefore as Partial<MonthBudget>) : null,
+        {
+          ...updated,
+          id,
+          updatedAt: now.toISOString(),
+          lastEditBy: uid
+        },
+        now
+      );
+      transaction.set(ref, stamped, { merge: true });
+      return { before: rawBefore, payload: stamped };
+    });
+
+    addCachedMonthId(id);
+    await enqueueNotification({
+      monthId: id,
+      before,
+      after: payload as unknown as Record<string, unknown>,
+      editorUid: uid,
+      action: "budget.save",
+      detail: payload.title || id
+    });
+    return payload;
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === "unavailable" || code === "failed-precondition" || !network.online) {
+      const next = mutator(fallbackCurrent);
+      await saveBudget(next);
+      return next;
+    }
+    await logActivity({
+      action: "budget.save",
+      outcome: "error",
+      monthId: id,
+      detail: fallbackCurrent.title || id,
+      editorUid: uid,
+      error
+    });
+    throw error;
+  }
+}
+
 /** Permanently delete a budget, reporting the outcome to the family. */
 export async function deleteBudget(id: string): Promise<void> {
-  const uid = auth.currentUser?.uid ?? null;
+  const uid = (await ensureAuthSession()) ?? auth.currentUser?.uid ?? null;
   try {
     const { db, doc, getDoc, setDoc, deleteDoc } = await getFirestoreApi();
     const ref = doc(db, BUDGET_COLLECTION, id);
@@ -216,17 +361,20 @@ export async function deleteBudget(id: string): Promise<void> {
     // needs this to know whose phone to skip.
     if (uid) {
       try {
-        await setDoc(
-          ref,
-          { lastEditBy: uid, updatedAt: new Date().toISOString() },
-          { merge: true }
+        await awaitWriteOrOfflineQueue(
+          setDoc(
+            ref,
+            { lastEditBy: uid, updatedAt: new Date().toISOString() },
+            { merge: true }
+          )
         );
       } catch (error) {
         console.error("Failed to stamp budget deletion:", error);
       }
     }
 
-    await deleteDoc(ref);
+    await awaitWriteOrOfflineQueue(deleteDoc(ref));
+    removeCachedMonthId(id);
 
     await enqueueNotification({
       monthId: id,

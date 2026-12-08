@@ -8,7 +8,7 @@
  * a few days before its cycle starts.
  */
 
-import { monthsOfYear, toISODate } from "./types";
+import { daysBetween, monthsOfYear, parseISODate, toISODate } from "./types";
 
 /** Label of the period's end month, e.g. `2026-10` -> "November 2026". */
 export function monthLabel(id: string, locale: string): string {
@@ -32,6 +32,30 @@ export function nextMonthId(id: string): string {
  */
 export function periodDateRange(id: string): { start: string; end: string } {
   return { start: `${id}-25`, end: `${nextMonthId(id)}-24` };
+}
+
+/**
+ * Inclusive calendar days remaining in a period from `now` through `periodEnd`.
+ * Returns 0 once `now` is past `periodEnd`.
+ */
+export function remainingPeriodDays(
+  periodEnd: string | undefined,
+  now: Date = new Date()
+): number {
+  const end = parseISODate(periodEnd);
+  if (!end) return 0;
+  const diff = daysBetween(now, end);
+  return diff < 0 ? 0 : diff + 1;
+}
+
+/**
+ * Safe daily allowance (`remainingAmount / remainingDays`, rounded down to a
+ * whole Rupiah) while the period still has days left, or `null` when closed.
+ */
+export function dailyAllowance(remainingAmount: number, remainingDays: number): number | null {
+  if (remainingDays <= 0) return null;
+  if (remainingAmount <= 0) return 0;
+  return Math.floor(remainingAmount / remainingDays);
 }
 
 /** Latest selectable date: the period end, clamped to today while it is open. */

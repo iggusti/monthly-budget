@@ -4,6 +4,7 @@ import {
   canEditDailyExpenses,
   canMarkWifeFixedPaid,
   currentPeriodId,
+  dailyAllowance,
   isFuturePeriodId,
   isPastPeriodId,
   isDateWithin,
@@ -15,7 +16,8 @@ import {
   periodDateCeiling,
   periodDateRange,
   periodQuickDates,
-  previousMonthId
+  previousMonthId,
+  remainingPeriodDays
 } from "./period";
 
 describe("currentPeriodId", () => {
@@ -263,5 +265,30 @@ describe("isDateWithin", () => {
   it("rejects dates outside the bounds", () => {
     expect(isDateWithin("2026-11-24", "2026-11-25", "2026-11-30")).toBe(false);
     expect(isDateWithin("2026-12-01", "2026-11-25", "2026-11-30")).toBe(false);
+  });
+});
+
+
+describe("remainingPeriodDays", () => {
+  it("counts inclusive days left until periodEnd", () => {
+    expect(remainingPeriodDays("2026-11-24", new Date(2026, 10, 24))).toBe(1);
+    expect(remainingPeriodDays("2026-11-24", new Date(2026, 10, 20))).toBe(5);
+  });
+
+  it("returns 0 when past periodEnd or missing", () => {
+    expect(remainingPeriodDays("2026-11-24", new Date(2026, 10, 25))).toBe(0);
+    expect(remainingPeriodDays(undefined, new Date(2026, 10, 20))).toBe(0);
+  });
+});
+
+describe("dailyAllowance", () => {
+  it("divides remaining amount evenly across remaining days", () => {
+    expect(dailyAllowance(1_000_000, 4)).toBe(250_000);
+    expect(dailyAllowance(1_000_000, 3)).toBe(333_333);
+  });
+
+  it("clamps overspent budgets to 0 and returns null when period ended", () => {
+    expect(dailyAllowance(-50_000, 5)).toBe(0);
+    expect(dailyAllowance(500_000, 0)).toBeNull();
   });
 });

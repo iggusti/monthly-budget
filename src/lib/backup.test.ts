@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildBackupJson, parseBackup, toBudgetsCsv } from "./backup";
+import { buildBackupJson, parseBackup, summarizeRestore, toBudgetsCsv } from "./backup";
 import { createEmptyBudget } from "./types";
 
 function sampleBudget() {
@@ -63,12 +63,31 @@ describe("backup", () => {
     expect(skipped).toBe(1);
   });
 
-  it("writes a readable CSV with escaped cells", () => {
-    const csv = toBudgetsCsv([sampleBudget()]);
+  it("writes a readable CSV with escaped cells and formula protection", () => {
+    const budget = sampleBudget();
+    budget.wifeDailyFromSalary.push({
+      id: "c",
+      name: "=SUM(A1:A2)",
+      amount: 1000,
+      method: "+cmd"
+    });
+    const csv = toBudgetsCsv([budget]);
     const lines = csv.split("\r\n");
-    expect(lines).toHaveLength(5);
+    expect(lines).toHaveLength(6);
     expect(lines[0]).toBe("month,title,period,section,item,amount,method,date,checked");
     expect(lines[3]).toContain('"Rent, house"');
     expect(lines[4]).toContain("QRIS");
+    expect(lines[5]).toContain("'=SUM(A1:A2)");
+    expect(lines[5]).toContain("'+cmd");
+  });
+
+  it("summarises added vs replaced periods before restore", () => {
+    const b1 = createEmptyBudget("2026-10");
+    const b2 = createEmptyBudget("2026-11");
+    expect(summarizeRestore([b1, b2], new Set(["2026-10"]))).toEqual({
+      total: 2,
+      addedIds: ["2026-11"],
+      replacedIds: ["2026-10"]
+    });
   });
 });

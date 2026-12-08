@@ -4,9 +4,11 @@
   import "../app.css";
   import { onMount } from "svelte";
   import { fly } from "svelte/transition";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { MOTION, motionFly, takeNavOffset } from "#lib/motion";
   import { logout, isAuthenticated } from "#lib/auth";
+  import { network, watchNetworkStatus } from "#lib/offline.svelte";
   import { t, lang } from "#lib/i18n.svelte";
   import { toastError, toastSuccess } from "#lib/toast.svelte";
   import { syncTheme } from "#lib/theme.svelte";
@@ -23,10 +25,12 @@
 
   onMount(() => {
     installPrompt.init();
+    const stopNetwork = watchNetworkStatus();
     void registerServiceWorker()
       .then(watchServiceWorkerUpdates)
       .catch((error) => console.error("Service worker registration failed:", error));
     checkAppUpdate();
+    return stopNetwork;
   });
 
   /** Month changes slide in from their direction; other routes just rise. */
@@ -36,6 +40,7 @@
 
   let authed = $state(false);
   $effect(() => {
+    void page.url.pathname;
     authed = isAuthenticated();
   });
 
@@ -69,12 +74,13 @@
   async function handleLogout() {
     try {
       await logout();
+      authed = false;
       toastSuccess(t("toast.logoutSuccess"));
     } catch (error) {
       console.error("Sign-out failed:", error);
       toastError(t("toast.logoutFailed"));
     }
-    location.href = "/login";
+    await goto("/login");
   }
 </script>
 
@@ -125,6 +131,13 @@
         </nav>
       </div>
     </header>
+
+    {#if !network.online}
+      <div class="offline-banner" role="status" aria-live="polite">
+        <span class="offline-dot" aria-hidden="true"></span>
+        <span>{t("offline.banner")}</span>
+      </div>
+    {/if}
 
     <main class="main-content">
       {#key page.url.pathname}
@@ -180,7 +193,6 @@
   .nav-logout:active { transform: scale(0.94); }
   .logout-label { display: none; }
 
-  /* Tablets and desktops keep the original labelled sign-out pill. */
   @media (min-width: 769px) {
     .nav-logout {
       width: auto; padding: 0.3rem 0.75rem;
@@ -190,6 +202,19 @@
     .nav-logout:hover { background: var(--danger-light); color: var(--danger); border-color: transparent; }
     .logout-icon { display: none; }
     .logout-label { display: inline; }
+  }
+
+  .offline-banner {
+    display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    background: var(--accent-gold-light);
+    border-bottom: 1px solid color-mix(in srgb, var(--accent-gold) 35%, transparent);
+    color: var(--accent-gold-ink);
+    font-size: 0.78rem; font-weight: 700; text-align: center;
+  }
+  .offline-dot {
+    width: 8px; height: 8px; border-radius: var(--radius-circle);
+    background: var(--accent-gold); flex-shrink: 0;
   }
 
   .main-content { flex: 1; max-width: 1100px; margin: 0 auto; width: 100%; min-width: 0; overflow-x: clip; padding: 2rem 2rem 3rem; }

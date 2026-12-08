@@ -3,6 +3,7 @@ import {
   EMPTY_FILTERS,
   escapeRegExp,
   filtersActive,
+  highlightSegments,
   highlightText,
   itemMatchesFilters,
   matchesQuery,
@@ -65,13 +66,35 @@ describe("escapeRegExp", () => {
   });
 });
 
+describe("highlightSegments", () => {
+  it("returns one plain segment when query is empty", () => {
+    expect(highlightSegments("Kopi", " ")).toEqual([{ text: "Kopi", match: false }]);
+  });
+
+  it("splits matched and unmatched runs case-insensitively", () => {
+    expect(highlightSegments("Kopi & Teh", "kopi")).toEqual([
+      { text: "Kopi", match: true },
+      { text: " & Teh", match: false }
+    ]);
+  });
+
+  it("treats regex and HTML characters literally", () => {
+    expect(highlightSegments("Harga (naik) <script>", "(naik)")).toEqual([
+      { text: "Harga ", match: false },
+      { text: "(naik)", match: true },
+      { text: " <script>", match: false }
+    ]);
+  });
+});
+
 describe("highlightText", () => {
   it("returns the name unchanged for an empty query", () => {
     expect(highlightText("Kopi", " ")).toBe("Kopi");
   });
 
-  it("wraps every occurrence in <mark>", () => {
+  it("wraps every occurrence in <mark> and escapes HTML", () => {
     expect(highlightText("Kopi Kopi", "kopi")).toBe("<mark>Kopi</mark> <mark>Kopi</mark>");
+    expect(highlightText("<b>Kopi</b>", "kopi")).toBe("&lt;b&gt;<mark>Kopi</mark>&lt;/b&gt;");
   });
 
   it("treats regex characters in the query literally", () => {

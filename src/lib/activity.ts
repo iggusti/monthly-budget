@@ -16,7 +16,8 @@ export type ActivityAction =
   | "auth.logout"
   | "notify.enable"
   | "notify.disable"
-  | "notify.language";
+  | "notify.language"
+  | "backup.restore";
 
 export type ActivityOutcome = "success" | "error";
 

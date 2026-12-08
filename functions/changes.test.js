@@ -325,7 +325,7 @@ describe("clearer notification copy", () => {
     const events = collectEvents(doc(), doc({ husbandFixed: [expense("a", "Listrik", 150000)] }));
     const content = buildContent("en", "November 2026", events, {
       ...meta,
-      createdAt: "2026-11-25T08:15:00"
+      createdAt: "2026-11-25T08:15:00Z"
     });
     expect(content.html.split("\n")[1]).toBe("<i>November 2026</i>");
     expect(content.html).toContain("from husband · 25 Nov 2026, 15.15");
@@ -367,7 +367,7 @@ describe("clearer notification copy", () => {
       action: "notify.language",
       outcome: "success",
       detail: "id",
-      createdAt: "2026-11-25T08:15:00"
+      createdAt: "2026-11-25T08:15:00Z"
     }, meta);
     expect(content.title).toContain("Bahasa notifikasi diperbarui");
     expect(content.html).toContain("Bahasa Indonesia");

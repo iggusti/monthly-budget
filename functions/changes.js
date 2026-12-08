@@ -101,7 +101,8 @@ const ACTIVITY_LABEL = {
     "auth.logout": "Keluar dari aplikasi",
     "notify.enable": "Notifikasi diaktifkan",
     "notify.disable": "Notifikasi dimatikan",
-    "notify.language": "Bahasa notifikasi diperbarui"
+    "notify.language": "Bahasa notifikasi diperbarui",
+    "backup.restore": "Cadangan dipulihkan"
   },
   en: {
     "budget.save": "Budget saved",
@@ -110,7 +111,8 @@ const ACTIVITY_LABEL = {
     "auth.logout": "Signed out",
     "notify.enable": "Notifications enabled",
     "notify.disable": "Notifications disabled",
-    "notify.language": "Notification language updated"
+    "notify.language": "Notification language updated",
+    "backup.restore": "Backup restored"
   }
 };
 
@@ -487,9 +489,6 @@ function buildContent(lang, monthTitle, events, meta = {}) {
   const lines = events.slice(0, 4).map((event) => {
     if (event.type === "month-delete") {
       return `− ${monthTitle || ""}`;
-    }
-    if (event.type === "transfer") {
-      return `• ${eventTitle(lang, event.type, event)}`;
     }
     if (event.type === "transfer") {
       return `• ${eventTitle(lang, event.type, event)}`;

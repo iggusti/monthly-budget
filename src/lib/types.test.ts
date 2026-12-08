@@ -379,3 +379,37 @@ describe("withExpenseTimestamps", () => {
     });
   });
 });
+
+
+describe("createBudgetFromPrevious timestamps", () => {
+  it("strips carried-over fixed item timestamps so the new period gets fresh ones", () => {
+    const prev = budgetWith({
+      husbandFixed: [
+        {
+          id: "old-h",
+          name: "Rent",
+          amount: 2_000_000,
+          checked: true,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-02T00:00:00.000Z"
+        }
+      ],
+      wifeFixed: [
+        {
+          id: "old-w",
+          name: "Internet",
+          amount: 300_000,
+          checked: true,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-02T00:00:00.000Z"
+        }
+      ]
+    });
+
+    const next = createBudgetFromPrevious("2026-11", prev);
+    expect(next.husbandFixed[0].createdAt).toBeUndefined();
+    expect(next.husbandFixed[0].updatedAt).toBeUndefined();
+    expect(next.wifeFixed[0].createdAt).toBeUndefined();
+    expect(next.wifeFixed[0].updatedAt).toBeUndefined();
+  });
+});

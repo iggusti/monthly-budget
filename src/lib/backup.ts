@@ -19,6 +19,13 @@ export interface BackupFile {
   budgets: MonthBudget[];
 }
 
+/** Breakdown of which restored periods are brand-new vs overwriting stored data. */
+export interface RestoreSummary {
+  total: number;
+  addedIds: string[];
+  replacedIds: string[];
+}
+
 const MONTH_ID = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ARRAY_KEYS = [
@@ -40,6 +47,20 @@ export function buildBackupJson(budgets: readonly MonthBudget[], now = new Date(
     budgets: [...budgets].sort((a, b) => b.id.localeCompare(a.id))
   };
   return JSON.stringify(file, null, 2);
+}
+
+/** Categorise parsed backup periods against currently stored month ids. */
+export function summarizeRestore(
+  incoming: readonly MonthBudget[],
+  existingIds: ReadonlySet<string>
+): RestoreSummary {
+  const addedIds: string[] = [];
+  const replacedIds: string[] = [];
+  for (const budget of incoming) {
+    if (existingIds.has(budget.id)) replacedIds.push(budget.id);
+    else addedIds.push(budget.id);
+  }
+  return { total: incoming.length, addedIds, replacedIds };
 }
 
 /** Is `value` a usable line item from a backup? */
@@ -127,9 +148,15 @@ export function parseBackup(text: string): { budgets: MonthBudget[]; skipped: nu
   return { budgets: [...byId.values()].sort((a, b) => b.id.localeCompare(a.id)), skipped };
 }
 
-/** Quote a CSV cell when it contains a delimiter, quote or line break. */
+/**
+ * Quote a CSV cell and neutralise spreadsheet formula prefixes (`=`, `+`, `-`,
+ * `@`, tab, CR) so Excel/Sheets never execute imported item names as formulas.
+ */
 function csvCell(value: string | number | boolean): string {
-  const text = String(value);
+  let text = String(value);
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) {
+    text = `'${text}`;
+  }
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

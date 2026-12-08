@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { fade } from "svelte/transition";
   import { MOTION, motionFade } from "#lib/motion";
   import { login, isAuthenticated } from "#lib/auth";
@@ -21,7 +22,7 @@
   onMount(() => {
     syncTheme();
     if (isAuthenticated()) {
-      location.href = "/";
+      void goto("/");
       return;
     }
     setTimeout(() => (show = true), 60);
@@ -35,7 +36,7 @@
     loading = false;
     if (ok) {
       toastSuccess(t("toast.loginSuccess"));
-      location.href = "/";
+      void goto("/");
     } else {
       hasError = true;
       toastError(t("toast.loginFailed"));

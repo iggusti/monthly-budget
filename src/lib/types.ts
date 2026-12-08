@@ -224,8 +224,8 @@ export function createBudgetFromPrevious(id: string, prev: MonthBudget): MonthBu
   const carryWife = prev.wifeFixed ?? [];
   if (carryHusband.length > 0 || carryWife.length > 0) {
     const newId = () => makeId();
-    budget.husbandFixed = carryHusband.map((i: FixedExpense) => ({ ...i, id: newId(), checked: false }));
-    budget.wifeFixed = carryWife.map((i: FixedExpense) => ({ ...i, id: newId(), checked: false }));
+    budget.husbandFixed = carryHusband.map(({ createdAt: _c, updatedAt: _u, ...i }: FixedExpense) => ({ ...i, id: newId(), checked: false }));
+    budget.wifeFixed = carryWife.map(({ createdAt: _c, updatedAt: _u, ...i }: FixedExpense) => ({ ...i, id: newId(), checked: false }));
   }
   if ((prev.husbandIncome ?? 0) > 0) budget.husbandIncome = prev.husbandIncome;
   if ((prev.wifeIncome ?? 0) > 0) budget.wifeIncome = prev.wifeIncome;

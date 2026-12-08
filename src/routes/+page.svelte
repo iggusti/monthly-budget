@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { goto } from "$app/navigation";
   import { fade, fly } from "svelte/transition";
   import { MOTION, motionFade, motionFly, prefersReducedMotion } from "#lib/motion";
   import {
@@ -8,16 +9,15 @@
     saveBudget,
     deleteBudget
   } from "#lib/budget-store";
-  import { buildBackupJson, parseBackup, toBudgetsCsv } from "#lib/backup";
+  import { parseBackup, summarizeRestore } from "#lib/backup";
   import { downloadBudgetsPdf } from "#lib/backup-pdf";
-  import { installPrompt } from "#lib/install-prompt.svelte";
+  import { logActivity } from "#lib/activity";
   import {
     BUDGET_SECTION_KEYS,
     computeTotals,
     createBudgetFromPrevious,
     formatCurrency,
     todayISO,
-    totalExpenses,
     type MonthBudget,
     type DailyExpense,
     type DailySectionKey
@@ -35,7 +35,6 @@
   import {
     EMPTY_FILTERS,
     filtersActive,
-    highlightText,
     itemMatchesFilters,
     matchesQuery,
     sectionMatchesFilters,
@@ -47,10 +46,12 @@
   import { t, lang } from "#lib/i18n.svelte";
   import Seo from "#lib/components/Seo.svelte";
   import Skeleton from "#lib/components/Skeleton.svelte";
-  import BackupIcon from "#lib/components/BackupIcon.svelte";
   import SearchBar from "#lib/components/SearchBar.svelte";
   import CountUp from "#lib/components/CountUp.svelte";
   import QuickAddDailyExpense from "#lib/components/QuickAddDailyExpense.svelte";
+  import MonthCard, { type MonthMatch } from "#lib/components/MonthCard.svelte";
+  import BackupPanel, { type RestorePreviewState } from "#lib/components/BackupPanel.svelte";
+  import TrendChart from "#lib/components/TrendChart.svelte";
 
   let budgets = $state<MonthBudget[]>([]);
   let loading = $state(true);
@@ -60,9 +61,8 @@
   let filters = $state<SearchFilters>({ ...EMPTY_FILTERS });
   let filtersExpanded = $state(false);
   let quickAddOpen = $state(false);
-  let importInput = $state<HTMLInputElement | null>(null);
   let exportingPdf = $state(false);
-  let restorePreview = $state<{ budgets: MonthBudget[]; skipped: number } | null>(null);
+  let restorePreview = $state<RestorePreviewState | null>(null);
 
   const methodOptions = $derived(
     [t("expense.methodQris"), t("expense.methodTransfer"), t("expense.methodCash")].map((label) => ({
@@ -92,16 +92,12 @@
 
   onMount(() => {
     if (!isAuthenticated()) {
-      location.href = "/login";
+      void goto("/login");
       return;
     }
 
-    // Stamp today so the next visit (still today) starts with the summary
-    // folded; tomorrow it opens again.
     if (typeof localStorage !== "undefined") localStorage.setItem(LAST_OPEN_KEY, todayISO());
 
-    // Live-sync the dashboard: new/edited/deleted months appear immediately
-    // without a reload.
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
     subscribeAllBudgets((next) => {
@@ -121,16 +117,9 @@
     };
   });
 
-  // The active period contains today (25th cycle). The dashboard lists one
-  // period further ahead from the 21st, so the upcoming card can be prepared
-  // early without moving the cycle itself.
   const currentMonthId = $derived(currentPeriodId());
-  // All months from the earliest budget year (or this year) through the newest
-  // listed period, newest first. Shared with the month page's URL gate.
   const orderedMonths = $derived(listedPeriodIds().reverse());
 
-  // The month grid is responsive, so the first page fills complete rows instead
-  // of always showing 8 cards (which meant 8 tall rows on a phone).
   let monthsGridEl = $state<HTMLDivElement | null>(null);
   let monthColumns = $state(3);
 
@@ -139,7 +128,6 @@
     if (!el) return;
 
     const update = () => {
-      // Read the used column list so the CSS breakpoints stay the source of truth.
       const columns = getComputedStyle(el).gridTemplateColumns
         .split(" ")
         .filter(Boolean).length;
@@ -152,30 +140,24 @@
     return () => observer.disconnect();
   });
 
-  // Phones: 4 rows; tablets (2 columns): 3 rows; wider grids: 2 full rows.
   const monthLimit = $derived(monthPageSize(monthColumns));
-  // Show the first page of months; reveal the rest via "View more".
   const visibleMonths = $derived(showAllMonths ? orderedMonths : orderedMonths.slice(0, monthLimit));
   const hasMoreMonths = $derived(orderedMonths.length > monthLimit);
-
   const usedIds = $derived(new Set(budgets.map((b) => b.id)));
 
   // ── Cross-month item search ─────────────────────────────────────────────
 
-  /** A single item match inside a month, tagged with its section label. */
-  interface ItemMatch {
-    id: string;
-    name: string;
-    section: string;
+  interface ItemMatch extends MonthMatch {
+    amount: number;
   }
 
   function findMatchingItems(budget: MonthBudget, query: string, current: SearchFilters): ItemMatch[] {
     const matches: ItemMatch[] = [];
     if (sectionMatchesFilters(0, current) && matchesQuery(t("month.husbandIncome"), undefined, query)) {
-      matches.push({ id: "husband-income", name: t("month.husbandIncome"), section: t("month.section1") });
+      matches.push({ id: "husband-income", name: t("month.husbandIncome"), section: t("month.section1"), amount: budget.husbandIncome });
     }
     if (sectionMatchesFilters(1, current) && matchesQuery(t("month.wifeIncome"), undefined, query)) {
-      matches.push({ id: "wife-income", name: t("month.wifeIncome"), section: t("month.section2") });
+      matches.push({ id: "wife-income", name: t("month.wifeIncome"), section: t("month.section2"), amount: budget.wifeIncome });
     }
     BUDGET_SECTION_KEYS.forEach((key, i) => {
       if (key === "husbandIncome" || key === "wifeIncome") return;
@@ -183,17 +165,13 @@
       const items = (budget[key] ?? []) as DailyExpense[];
       for (const item of items) {
         if (matchesQuery(item.name, item.method, query) && itemMatchesFilters(item, current)) {
-          matches.push({ id: item.id, name: item.name, section: t(`month.section${i + 1}`) });
+          matches.push({ id: item.id, name: item.name, section: t(`month.section${i + 1}`), amount: Number(item.amount) || 0 });
         }
       }
     });
     return matches;
   }
 
-  /**
-   * When a query is active, only months that contain a matching item are shown;
-   * each is paired with the matches so they can be listed inside the card.
-   */
   const searchActive = $derived(searchQuery.trim().length > 0 || filtersActive(filters));
 
   const searchResults = $derived(
@@ -206,12 +184,22 @@
       .filter((result) => result.items.length > 0)
   );
 
-  /** Month ids currently rendered in the grid (search results or the normal list). */
+  const searchSummary = $derived.by(() => {
+    let count = 0;
+    let total = 0;
+    for (const result of searchResults) {
+      for (const item of result.items) {
+        count += 1;
+        total += item.amount;
+      }
+    }
+    return { count, total };
+  });
+
   const visibleMonthIds = $derived(
     searchActive ? searchResults.map((result) => result.id) : visibleMonths
   );
 
-  // Scroll to the first matching month when a search is committed.
   $effect(() => {
     if (searchActive && searchResults.length > 0) {
       const target = document.getElementById(`month-${searchResults[0].id}`);
@@ -224,7 +212,6 @@
     }
   });
 
-  // The budget for the current period (may be undefined if not created yet).
   const currentBudget = $derived(budgets.find((b) => b.id === currentMonthId));
   const currentTotals = $derived(currentBudget ? computeTotals(currentBudget) : null);
 
@@ -232,9 +219,6 @@
   const currentFixedExpense = $derived(currentTotals ? currentTotals.totalFixedExpenses : 0);
   const currentPerPerson = $derived(currentTotals ? currentTotals.equalSplitAmount : 0);
 
-  // The split card shows a pending transfer until it is settled: the wife's
-  // transfer stays visible until she marks it received, while the husband's
-  // transfer is assumed done from the 26th on.
   const currentShowTransfer = $derived(
     currentTotals
       ? equalSplitCardKind(
@@ -279,27 +263,20 @@
     return budgets.find((b) => b.id === id);
   }
 
-  function monthPeriod(id: string): string {
-    const budget = monthBudget(id);
-    if (budget?.period) return budget.period;
-    return "25th → 24th";
-  }
-
   async function createMonth(id: string) {
+    if (busy) return;
     if (usedIds.has(id)) {
-      location.href = `/month/${id}`;
+      await goto(`/month/${id}`);
       return;
     }
     busy = true;
     try {
-      // Carry over fixed expenses (unchecked) and income from the previous
-      // period; the shared helper also seeds the routine sadaqah.
       const prev = await fetchBudget(previousMonthId(id));
       const budget = createBudgetFromPrevious(id, prev);
       await saveBudget(budget);
       budgets = [...budgets, budget].sort((a, b) => b.id.localeCompare(a.id));
       toastSuccess(t("toast.created"));
-      location.href = `/month/${budget.id}`;
+      await goto(`/month/${budget.id}`);
     } catch (error) {
       console.error("Failed to create month:", error);
       toastError(t("toast.createFailed"));
@@ -308,11 +285,6 @@
     }
   }
 
-  /**
-   * Append a daily expense to the active period. When that period has no
-   * document yet, create it with the same carry-over a month card would use,
-   * so quick-add works without opening the month page first.
-   */
   async function quickAddExpense(sectionKey: DailySectionKey, item: DailyExpense): Promise<boolean> {
     try {
       let budget = currentBudget;
@@ -326,8 +298,6 @@
       } as MonthBudget;
 
       await saveBudget(next);
-      // Keep the local state in step before the live snapshot arrives, so the
-      // summary numbers move as soon as the sheet closes.
       budgets = usedIds.has(next.id)
         ? budgets.map((b) => (b.id === next.id ? next : b))
         : [...budgets, next].sort((a, b) => b.id.localeCompare(a.id));
@@ -338,31 +308,6 @@
       toastError(t("toast.saveFailed"));
       return false;
     }
-  }
-
-  async function removeMonth(id: string) {
-    const snapshot = budgets.find((b) => b.id === id);
-    if (!snapshot) return;
-    try {
-      await deleteBudget(id);
-    } catch (error) {
-      console.error("Failed to delete budget:", error);
-      toastError(t("toast.saveFailed"));
-      return;
-    }
-    budgets = budgets.filter((b) => b.id !== id);
-    toastAction(t("toast.monthDeleted", { month: snapshot.title }), t("common.undo"), () => {
-      void saveBudget(snapshot).then(
-        () => {
-          budgets = [...budgets, snapshot].sort((a, b) => b.id.localeCompare(a.id));
-          toastSuccess(t("toast.restored"));
-        },
-        (error) => {
-          console.error("Failed to restore budget:", error);
-          toastError(t("toast.saveFailed"));
-        }
-      );
-    });
   }
 
   function downloadBackup(text: string, extension: string, type: string) {
@@ -433,7 +378,11 @@
       toastError(t("backup.invalidFile"));
       return;
     }
-    restorePreview = { budgets: restored, skipped };
+    restorePreview = {
+      budgets: restored,
+      skipped,
+      summary: summarizeRestore(restored, usedIds)
+    };
   }
 
   async function confirmRestore(): Promise<void> {
@@ -442,9 +391,19 @@
     restorePreview = null;
     const snapshot = JSON.parse(JSON.stringify(budgets)) as MonthBudget[];
     const restoredIds = new Set(preview.budgets.map((b) => b.id));
+    const notifyPerMonth = preview.budgets.length === 1;
 
     try {
-      for (const budget of preview.budgets) await saveBudget(budget);
+      for (const budget of preview.budgets) {
+        await saveBudget(budget, { notify: notifyPerMonth });
+      }
+      if (!notifyPerMonth) {
+        await logActivity({
+          action: "backup.restore",
+          outcome: "success",
+          detail: `${preview.budgets.length} period(s)`
+        });
+      }
     } catch (error) {
       console.error("Failed to restore backup:", error);
       toastError(t("backup.importFailed"));
@@ -458,7 +417,7 @@
         try {
           const snapshotIds = new Set(snapshot.map((b) => b.id));
           for (const id of restoredIds) if (!snapshotIds.has(id)) await deleteBudget(id);
-          for (const budget of snapshot) await saveBudget(budget);
+          for (const budget of snapshot) await saveBudget(budget, { notify: false });
           budgets = snapshot;
           toastSuccess(t("backup.restoredUndo"));
         } catch (error) {
@@ -494,7 +453,6 @@
 
   <div class="overview-slot">
   {#if loading}
-    <!-- Overview skeleton (mirrors the real summary layout) -->
     <div class="overview" aria-hidden="true" out:fade={motionFade(MOTION.fast)}>
       <div class="overview-head">
         <Skeleton width="90px" height="1rem" />
@@ -596,6 +554,10 @@
   {/if}
   </div>
 
+  {#if !loading && budgets.length >= 2 && !searchActive}
+    <TrendChart {budgets} />
+  {/if}
+
   <div class="section-label" in:fly={motionFly(10, MOTION.slow, 90)}>
     <span>{t("dashboard.budgetPeriods")}</span>
   </div>
@@ -680,10 +642,16 @@
           {t("filter.clear")}
         </button>
       </div>
+      {#if searchActive && searchSummary.count > 0}
+        <p class="search-summary" role="status">
+          {t("dashboard.searchSummary", {
+            count: searchSummary.count,
+            total: formatCurrency(searchSummary.total)
+          })}
+        </p>
+      {/if}
     </div>
   {:else}
-    <!-- Mirror the full filter block so the grid never jumps when controls land.
-         The fields stay collapsed on phones, matching the default real state. -->
     <div class="search-controls" aria-hidden="true">
       <div class="search-row">
         <Skeleton width="100%" height="3.5rem" radius="var(--radius-md)" style="max-width:420px;" />
@@ -704,7 +672,6 @@
   {/if}
 
   {#if loading}
-    <!-- Month card skeletons -->
     <div class="months-grid" aria-hidden="true" bind:this={monthsGridEl}>
       {#each Array(monthLimit) as _}
         <div class="month-card">
@@ -738,87 +705,21 @@
     </div>
   {:else}
     <div class="months-grid animate-stagger" in:fly={motionFly(10, MOTION.slow, 110)} bind:this={monthsGridEl}>
-      {#each visibleMonthIds as id}
-        {@const exists = usedIds.has(id)}
+      {#each visibleMonthIds as id (id)}
         {@const budget = monthBudget(id)}
-        {@const totals = budget ? computeTotals(budget) : null}
-        {@const isCurrent = id === currentMonthId}
-        {@const isPast = isPastPeriodId(id)}
-        {@const isUpcoming = isUpcomingPeriod(id)}
-        {@const matches = searchActive ? searchResults.find((result) => result.id === id)?.items ?? [] : []}
-        <div
-          class="month-card"
-          id="month-{id}"
-          class:current={isCurrent}
-          class:exists={exists}
-          class:past={exists && isPast}
-        >
-          <a
-            href="/month/{id}"
-            class="card-link"
-            onclick={(e) => {
-              if (!exists) {
-                e.preventDefault();
-                createMonth(id);
-              }
-            }}
-          >
-            <div class="card-top">
-              <div class="card-titleblock">
-                <span class="card-month">{monthLabel(id, locale)}</span>
-                <span class="card-period">{monthPeriod(id)}</span>
-              </div>
-              {#if searchActive}
-                <span class="card-badge match">{matches.length}</span>
-              {:else if isCurrent && exists}
-                <span class="card-badge current">{t("dashboard.active")}</span>
-              {:else if isUpcoming}
-                <span class="card-badge upcoming">{t("dashboard.upcoming")}</span>
-              {:else if isPast && exists}
-                <span class="card-badge past">{t("dashboard.past")}</span>
-              {:else}
-                <span class="card-badge new">{t("dashboard.new")}</span>
-              {/if}
-            </div>
-
-            {#if searchActive}
-              <ul class="card-matches">
-                {#each matches as match}
-                  <li class="card-match">
-                    <span class="card-match-section">{match.section}</span>
-                    <span class="card-match-name">{@html highlightText(match.name, searchQuery)}</span>
-                  </li>
-                {/each}
-              </ul>
-            {:else if exists && totals}
-              <div class="card-expenses">
-                <div class="card-person">
-                  <span class="card-person-label">{t("dashboard.expense")}</span>
-                  <span class="card-person-value">{formatCurrency(totalExpenses(totals))}</span>
-                </div>
-                <div class="card-groups">
-                  <div class="card-group">
-                    <span class="card-group-title">{t("common.husband")}</span>
-                    <div class="card-group-row"><span>{t("common.fixed")}</span><b class="blue">{formatCurrency(totals.husbandFixedTotal)}</b></div>
-                    <div class="card-group-row"><span>{t("common.salary")}</span><b class="blue">{formatCurrency(totals.husbandDailyFromSalaryTotal)}</b></div>
-                    <div class="card-group-row"><span>{t("common.savings")}</span><b class="blue">{formatCurrency(totals.husbandDailyFromSavingsTotal)}</b></div>
-                  </div>
-                  <div class="card-group">
-                    <span class="card-group-title">{t("common.wife")}</span>
-                    <div class="card-group-row"><span>{t("common.fixed")}</span><b class="rose">{formatCurrency(totals.wifeFixedTotal)}</b></div>
-                    <div class="card-group-row"><span>{t("common.salary")}</span><b class="rose">{formatCurrency(totals.wifeDailyFromSalaryTotal)}</b></div>
-                    <div class="card-group-row"><span>{t("common.savings")}</span><b class="rose">{formatCurrency(totals.wifeDailyFromSavingsTotal)}</b></div>
-                  </div>
-                </div>
-              </div>
-            {:else}
-              <div class="card-empty">
-                <span class="card-empty-icon">+</span>
-                <span>{t("dashboard.noBudgetYetTap")}</span>
-              </div>
-            {/if}
-          </a>
-        </div>
+        <MonthCard
+          {id}
+          {budget}
+          totals={budget ? computeTotals(budget) : null}
+          exists={usedIds.has(id)}
+          isCurrent={id === currentMonthId}
+          isPast={isPastPeriodId(id)}
+          isUpcoming={isUpcomingPeriod(id)}
+          {searchActive}
+          {searchQuery}
+          matches={searchActive ? searchResults.find((result) => result.id === id)?.items ?? [] : []}
+          onCreateMonth={createMonth}
+        />
       {/each}
     </div>
 
@@ -860,7 +761,6 @@
       <div class="info-item"><span class="info-dot gold"></span><span><b>{t("dashboard.infoPerPerson")}</b> — {t("dashboard.infoPerPersonSub")}</span></div>
     </div>
   {:else}
-    <!-- Info strip skeleton: dot + one text line per item, same padding. -->
     <div class="info-strip" aria-hidden="true">
       {#each Array(4) as _}
         <div class="info-item">
@@ -872,64 +772,16 @@
   {/if}
 
   {#if !loading}
-    <section class="backup-panel" in:fade={motionFade(MOTION.slow, 220)}>
-      <div class="backup-copy">
-        <h2>{t("backup.title")}</h2>
-        <p>{t("backup.text")}</p>
-        <small>{t("backup.importHint")}</small>
-      </div>
-      <div class="backup-actions">
-        <button class="backup-btn" onclick={() => downloadBackup(buildBackupJson(budgets), "json", "application/json")} disabled={budgets.length === 0}>
-          <BackupIcon name="json" />
-          {t("backup.exportJson")}
-        </button>
-        <button class="backup-btn" onclick={() => downloadBackup(toBudgetsCsv(budgets), "csv", "text/csv;charset=utf-8")} disabled={budgets.length === 0}>
-          <BackupIcon name="csv" />
-          {t("backup.exportCsv")}
-        </button>
-        <button class="backup-btn" onclick={exportPdf} disabled={budgets.length === 0 || exportingPdf}>
-          <BackupIcon name="pdf" />
-          {exportingPdf ? "…" : t("backup.exportPdf")}
-        </button>
-        {#if installPrompt.available}
-          <button class="backup-btn" onclick={() => void installPrompt.prompt()}>
-            <BackupIcon name="install" />
-            {t("install.app")}
-          </button>
-        {/if}
-        <button class="backup-btn primary" onclick={() => importInput?.click()}>
-          <BackupIcon name="restore" />
-          {t("backup.import")}
-        </button>
-        <input
-          bind:this={importInput}
-          class="sr-only"
-          type="file"
-          accept="application/json,.json"
-          aria-label={t("backup.import")}
-          onchange={restoreBackup}
-        />
-      </div>
-      {#if restorePreview}
-        <div class="restore-preview" aria-label={t("backup.restorePreview")} in:fade={motionFade(MOTION.base)}>
-          <div class="restore-copy">
-            <strong>{t("backup.restorePreview")}</strong>
-            <p>{t("backup.restorePreviewText", { n: restorePreview.budgets.length })}</p>
-            <small>{restorePreview.budgets.map((b) => b.title).join(" · ")}</small>
-          </div>
-          <div class="restore-actions">
-            <button class="backup-btn" onclick={() => (restorePreview = null)}>
-              <BackupIcon name="cancel" />
-              {t("backup.restoreCancel")}
-            </button>
-            <button class="backup-btn primary" onclick={confirmRestore}>
-              <BackupIcon name="confirm" />
-              {t("backup.restoreConfirm")}
-            </button>
-          </div>
-        </div>
-      {/if}
-    </section>
+    <BackupPanel
+      {budgets}
+      {exportingPdf}
+      {restorePreview}
+      onDownload={downloadBackup}
+      onExportPdf={exportPdf}
+      onSelectImportFile={restoreBackup}
+      onCancelRestore={() => (restorePreview = null)}
+      onConfirmRestore={confirmRestore}
+    />
   {:else}
     <section class="backup-panel" aria-hidden="true">
       <div class="backup-copy">
@@ -954,7 +806,6 @@
     <Skeleton circle size={24} />
   </div>
 {:else}
-  <!-- One always-reachable entry point for daily spending on the dashboard. -->
   <button
     class="quick-add-fab"
     type="button"
@@ -979,8 +830,6 @@
 
 <style>
   .page { display: flex; flex-direction: column; gap: 2rem; }
-  /* The FAB floats over the page; phones need room so it never covers the
-     info strip at the very bottom. */
   @media (max-width: 768px) {
     .page { padding-bottom: 5rem; }
   }
@@ -990,7 +839,6 @@
     right: max(1.25rem, env(safe-area-inset-right));
     bottom: calc(1.5rem + env(safe-area-inset-bottom));
     z-index: var(--z-overlay);
-    /* Phones only, like the month page's jump-to-section button. */
     display: none; place-items: center;
     width: 3.4rem; height: 3.4rem;
     border-radius: var(--radius-circle); color: var(--on-accent);
@@ -1012,7 +860,6 @@
     border: 1px solid var(--surface-border);
     box-shadow: var(--shadow-sm);
   }
-  /* Must follow the base rule so the equal-specificity override wins on phones. */
   @media (max-width: 768px) {
     .quick-add-fab { display: grid; }
   }
@@ -1022,8 +869,6 @@
   .hero-title { font-size: clamp(2.25rem, 5vw, 3.5rem); line-height: 1.05; letter-spacing: -0.03em; margin-bottom: 1rem; }
   .hero-sub { font-size: 1.05rem; color: var(--text-secondary); max-width: 520px; line-height: 1.7; }
 
-  /* Skeleton and real card share one grid cell so the crossfade cannot push
-     the rest of the page down while both are briefly mounted. */
   .overview-slot { display: grid; }
   .overview-slot > * { grid-area: 1 / 1; }
 
@@ -1043,11 +888,8 @@
   }
   .overview-toggle:hover { background: var(--bg-muted); color: var(--text-primary); }
   .overview-toggle:focus-visible { outline: 2px solid var(--accent-teal); outline-offset: 2px; }
-  /* Chevron points down when open and right when folded. */
   .overview-chevron { width: 1.05rem; height: 1.05rem; transition: transform 0.28s var(--ease-out); }
   .overview-chevron:not(.open) { transform: rotate(-90deg); }
-  /* Collapse the row height instead of animating `height` itself; the clip
-     child keeps the overflow hidden so it shrinks in one smooth motion. */
   .overview-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.34s var(--ease-out), opacity 0.34s var(--ease-out); }
   .overview-body.collapsed { grid-template-rows: 0fr; opacity: 0; }
   .overview-body-clip {
@@ -1058,14 +900,10 @@
   .overview-item { display: flex; flex-direction: column; gap: 0.25rem; }
   .overview-label { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); }
   .overview-sub { font-size: 0.7rem; color: var(--text-tertiary); }
-  /* The split transfer amount is the key number of that caption, so it gets
-     weight and the body text colour while the rest stays muted. */
   .overview-sub .split-amount {
     font-size: 0.8rem; font-weight: 800; letter-spacing: -0.01em;
     color: var(--text-primary); white-space: nowrap;
   }
-  /* Values render through the CountUp child component, so their styling must
-     escape scoping; the `.overview-item` prefix keeps it local enough. */
   .overview-item :global(.overview-value) { font-size: 1.1rem; font-weight: 800; letter-spacing: -0.02em; }
   .overview-item :global(.overview-value.income) { color: var(--success); }
   .overview-item :global(.overview-value.expense) { color: var(--accent-gold-ink); }
@@ -1082,6 +920,16 @@
   .search-controls { display: flex; flex-direction: column; gap: 0.65rem; max-width: 1100px; }
   .search-row { display: flex; justify-content: flex-start; }
   .search-row :global(.search-bar) { max-width: 420px; }
+  .search-summary {
+    align-self: flex-start;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-pill);
+    background: var(--accent-teal-light);
+    color: var(--accent-teal);
+    font-size: 0.78rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
   .filter-toggle {
     display: none; align-items: center; gap: 0.4rem; align-self: flex-start;
     padding: 0.45rem 0.8rem; color: var(--text-secondary);
@@ -1134,99 +982,20 @@
   .toggle-btn:hover { background: var(--surface); border-color: var(--accent-gold); color: var(--accent-gold-ink); }
   .toggle-arrow { font-size: 0.8rem; line-height: 1; }
 
+  /* Skeleton card styling (mirrors MonthCard.svelte) */
   .month-card {
     position: relative; background: var(--surface); border: 1px solid var(--surface-border);
     border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-sm);
     display: flex; flex-direction: column;
-    transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out);
   }
-  .month-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--surface-border); transition: height var(--dur-base) var(--ease-out); }
-  .month-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); }
-  .month-card:active { transform: translateY(-1px) scale(0.995); }
-  .month-card:hover::before { height: 4px; }
-
-  /* Soft diagonal sheen that sweeps across the card on hover. */
-  .month-card::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.22) 50%, transparent 70%);
-    transform: translateX(-120%); transition: transform var(--dur-slower) var(--ease-out);
-  }
-  .month-card.exists:hover::after { transform: translateX(120%); }
-  :root[data-theme="dark"] .month-card.exists:hover::after {
-    background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.06) 50%, transparent 70%);
-  }
-
-  .card-link { text-decoration: none; color: inherit; padding: 1.15rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; flex: 1; }
-  @media (max-width: 768px) {
-    .card-link { gap: 0.6rem; }
-  }
-
+  .card-link { padding: 1.15rem 1.25rem; display: flex; flex-direction: column; gap: 0.85rem; flex: 1; }
   .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; min-height: 4.5rem; }
-  @media (max-width: 768px) {
-    .card-top { min-height: auto; }
-  }
   .card-titleblock { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
-  .card-month { font-size: 1.05rem; font-weight: 800; color: var(--text-primary); line-height: 1.2; }
-  .card-period { font-size: 0.74rem; color: var(--text-tertiary); }
-
-  .card-badge {
-    flex-shrink: 0; font-size: var(--fs-caption); font-weight: 800;
-    text-transform: uppercase; letter-spacing: var(--tracking-caption);
-    padding: 0.22rem 0.6rem; border-radius: var(--radius-pill);
-  }
-  .card-badge.new { background: var(--accent-gold-light); color: var(--accent-gold-ink); }
-  .card-badge.past { background: var(--bg-muted); color: var(--text-tertiary); }
-  .card-badge.upcoming { background: var(--accent-teal-light); color: var(--accent-teal); }
-  .card-badge.current { background: var(--success-light); color: var(--success); }
-  .card-badge.match { background: var(--accent-gold-light); color: var(--accent-gold-ink); }
-
-  .card-matches { display: flex; flex-direction: column; gap: 0.4rem; margin: 0; padding: 0; list-style: none; margin-top: auto; }
-  .card-match { display: flex; flex-direction: column; gap: 0.1rem; background: var(--bg-muted); border-radius: var(--radius-sm); padding: 0.4rem 0.6rem; }
-  .card-match-section { font-size: var(--fs-caption); font-weight: 800; text-transform: uppercase; letter-spacing: var(--tracking-caption); color: var(--text-tertiary); }
-  .card-match-name { font-size: 0.85rem; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
-  /* Highlight for matched text inside item names. */
-  .card-matches :global(mark) {
-    background: var(--accent-gold);
-    color: var(--on-accent);
-    padding: 0 0.15rem;
-    border-radius: 2px;
-    font-weight: 600;
-  }
-
-  /* One bottom-anchored block keeps the expense total and both groups on the
-     same baseline across every card in a grid row. */
   .card-expenses { display: flex; flex-direction: column; gap: 0.85rem; min-width: 0; }
-  @media (max-width: 768px) {
-    .card-expenses { gap: 0.6rem; }
-  }
-  @media (min-width: 769px) {
-    .card-expenses { margin-top: auto; }
-  }
-
   .card-person { display: flex; align-items: baseline; justify-content: space-between; background: linear-gradient(135deg, var(--accent-teal-light), var(--surface)); border-radius: var(--radius-md); padding: 0.45rem 0.7rem; }
-  .card-person-label { font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); }
-  .card-person-value { font-size: 0.9rem; font-weight: 800; color: var(--accent-teal); }
-
   .card-groups { display: flex; flex-direction: column; gap: 0.5rem; }
   .card-group { min-width: 0; background: var(--bg-muted); border-radius: var(--radius-sm); padding: 0.5rem 0.7rem; }
-  .card-group-title { display: block; font-size: 0.68rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); margin-bottom: 0.3rem; }
-  .card-group-row { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; min-width: 0; font-size: 0.76rem; color: var(--text-tertiary); padding: 0.12rem 0; }
-  .card-group-row b { min-width: 0; overflow-wrap: anywhere; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .card-group-row b.rose { color: var(--accent-rose); }
-  .card-group-row b.blue { color: var(--accent-blue); }
-
-  .card-empty {
-    display: flex; align-items: center; gap: 0.5rem; justify-content: center;
-    padding: 1.25rem; border: 1.5px dashed var(--surface-border); border-radius: var(--radius-md);
-    color: var(--text-tertiary); font-size: 0.85rem; font-weight: 600;
-    margin-top: auto;
-  }
-  .card-empty-icon { font-size: 1.1rem; font-weight: 700; color: var(--accent-gold-ink); }
-
-  /* Current (active) month stands out, but not overdone. */
-  .month-card.current { border-color: color-mix(in srgb, var(--accent-teal) 55%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-teal) 20%, transparent), var(--shadow-md); }
-  .month-card.current::before { background: linear-gradient(90deg, var(--accent-teal), var(--accent-gold)); background-size: 200% 100%; animation: gradientPan 6s var(--ease-in-out) infinite; }
-  .month-card.past::before { background: var(--bg-muted); }
+  .card-group-row { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; padding: 0.12rem 0; }
 
   .empty-state { text-align: center; padding: 4rem 2rem; background: var(--surface); border: 1px dashed var(--surface-border); border-radius: var(--radius-xl); }
   .empty-icon { font-size: 2.25rem; display: block; margin-bottom: 1rem; color: var(--text-tertiary); animation: popIn var(--dur-slow) var(--ease-spring) backwards, floaty 4s var(--ease-in-out) 0.45s infinite; }
@@ -1246,21 +1015,8 @@
 
   .backup-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem 1.5rem; padding: 1.1rem 1.5rem; background: var(--surface); border: 1px solid var(--surface-border); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); }
   .backup-copy { flex: 1 1 280px; min-width: 0; }
-  .backup-actions { flex: 0 1 auto; }
-  .backup-copy h2 { font-size: 0.9rem; font-weight: 800; margin-bottom: 0.2rem; }
-  .backup-copy p, .backup-copy small { display: block; font-size: 0.78rem; color: var(--text-tertiary); }
-  .backup-copy small { margin-top: 0.15rem; font-size: 0.72rem; }
+  .backup-actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .backup-copy-extra { display: block; }
-  .backup-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .backup-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0.55rem 0.9rem; border: 1px solid var(--surface-border); border-radius: var(--radius-sm); background: var(--bg-muted); color: var(--text-primary); font-size: 0.78rem; font-weight: 700; cursor: pointer; transition: transform var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out); }
-  .backup-btn:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--accent-teal); }
-  .backup-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .backup-btn.primary { background: var(--accent-teal); border-color: var(--accent-teal); color: var(--on-accent); }
-  .restore-preview { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; padding: 0.9rem 1rem; background: var(--accent-teal-light); border: 1px solid var(--accent-teal); border-radius: var(--radius-sm); }
-  .restore-copy { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.82rem; }
-  .restore-copy p { margin: 0; }
-  .restore-copy small { color: var(--text-secondary); }
-  .restore-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
   @media (max-width: 1000px) {
     .overview-body-clip { grid-template-columns: repeat(2, 1fr); }
@@ -1276,6 +1032,9 @@
   }
 
   @media (max-width: 768px) {
+    .card-link { gap: 0.6rem; }
+    .card-top { min-height: auto; }
+    .card-expenses { gap: 0.6rem; }
     .filter-toggle { display: inline-flex; }
     .filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; }
     .filter-row.collapsed { display: none; }
@@ -1289,26 +1048,9 @@
     .overview-body-clip { grid-template-columns: 1fr; }
     .months-grid { grid-template-columns: 1fr; }
     .hero { padding: 2rem 0 1rem; }
-
-    /* Backup: stack the copy above a tidy two-column grid of tap targets. */
     .backup-panel { display: block; padding: 1rem; }
     .backup-copy { margin-bottom: 0.9rem; }
-    .backup-copy h2 { font-size: 1rem; }
-    .backup-copy p { line-height: 1.45; }
-    .backup-copy small { line-height: 1.35; }
     .backup-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
-    .backup-btn { width: 100%; min-height: 44px; padding: 0.65rem 0.7rem; font-size: 0.8rem; line-height: 1.25; text-align: left; white-space: normal; }
-    .backup-btn :global(svg) { flex-shrink: 0; }
-    .backup-actions > .backup-btn.primary { grid-column: 1 / -1; justify-content: center; }
-    .restore-preview { margin-top: 0.9rem; flex-direction: column; align-items: stretch; gap: 0.8rem; padding: 0.85rem; }
-    .restore-copy small { overflow-wrap: anywhere; }
-    .restore-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .restore-actions .backup-btn { justify-content: center; }
-  }
-
-  @media (max-width: 380px) {
-    .backup-actions, .restore-actions { grid-template-columns: 1fr; }
-    .backup-actions > .backup-btn.primary { grid-column: auto; }
   }
 
   @media (prefers-reduced-motion: reduce) {

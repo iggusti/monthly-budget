@@ -10,6 +10,13 @@
 const CACHE = "monthly-budget-__APP_VERSION__";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./favicon.svg", "./favicon-dark.svg"];
 
+async function notifyClientsOfUpdate() {
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of clients) {
+    client.postMessage({ type: "APP_UPDATE_NEEDED" });
+  }
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
@@ -34,15 +41,20 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Immutable assets can be served from the cache straight away.
+  // Immutable assets can be served from the cache straight away. Only cache
+  // healthy responses; a 404 after a new deploy means the cached shell is stale.
   if (url.pathname.startsWith("/_app/immutable/")) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>
           cached ||
           fetch(request).then((response) => {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy));
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE).then((cache) => cache.put(request, copy));
+            } else if (response.status === 404) {
+              void notifyClientsOfUpdate();
+            }
             return response;
           })
       )
@@ -55,8 +67,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put("./index.html", copy));
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put("./index.html", copy));
+          }
           return response;
         })
         .catch(() => caches.match("./index.html"))

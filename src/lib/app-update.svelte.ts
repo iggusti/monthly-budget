@@ -3,6 +3,7 @@ import { toastAction } from "./toast.svelte";
 
 const VERSION_KEY = "fhb-app-version";
 let updatePrompted = false;
+let swMessageListening = false;
 
 /** Offer a reload once per page session, no matter which path detected it. */
 export function promptAppUpdate(): void {
@@ -33,6 +34,15 @@ export function checkAppUpdate(): void {
  */
 export function watchServiceWorkerUpdates(registration: ServiceWorkerRegistration): void {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  if (!swMessageListening) {
+    swMessageListening = true;
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if ((event.data as { type?: string } | null)?.type === "APP_UPDATE_NEEDED") {
+        promptAppUpdate();
+      }
+    });
+  }
+
   const hadActive = Boolean(registration.active);
 
   registration.addEventListener("updatefound", () => {

@@ -9,6 +9,7 @@
 const { collectEvents, buildContent, buildActivityContent } = require("./changes");
 
 const DEFAULT_APP_URL = "https://monthly-budget-nia-ilham.web.app";
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Split a comma-separated secret into unique, non-empty chat IDs. */
 function parseChatIds(value) {
@@ -51,6 +52,19 @@ function retryAfterSeconds(result) {
 function isDeferred(job, nowMs = Date.now()) {
   const until = Date.parse(job?.retryAfterAt || "");
   return Number.isFinite(until) && until > nowMs;
+}
+
+/**
+ * Whether a completed (`sent` / `error`) outbox job is older than its
+ * retention window and safe to prune from Firestore.
+ */
+function isPrunableJob(job, nowMs = Date.now(), sentRetentionDays = 14, errorRetentionDays = 30) {
+  if (!job || typeof job !== "object") return false;
+  const retentionDays =
+    job.status === "sent" ? sentRetentionDays : job.status === "error" ? errorRetentionDays : 0;
+  if (!retentionDays) return false;
+  const stamp = Date.parse(job.processedAt || job.createdAt || "");
+  return Number.isFinite(stamp) && nowMs - stamp >= retentionDays * DAY_MS;
 }
 
 /**
@@ -219,6 +233,7 @@ module.exports = {
   chatIdsConfigured,
   retryAfterSeconds,
   isDeferred,
+  isPrunableJob,
   groupRecipients,
   buildMessage,
   activitySends,

@@ -5,7 +5,10 @@
     name: string;
     amount: number;
     method?: string;
+    date?: string;
     checked?: boolean;
+    createdAt?: string;
+    updatedAt?: string;
   };
 
   /** A registered section, used as a drag & drop target. */
@@ -180,7 +183,7 @@
 </script>
 
 <script lang="ts">
-  import { fade, slide } from "svelte/transition";
+  import { slide } from "svelte/transition";
   import { MOTION, motionFade } from "#lib/motion";
   import {
     formatCurrency,
@@ -210,8 +213,9 @@
     parseMethod
   } from "#lib/expense-methods";
   import BadgeIcon from "./BadgeIcon.svelte";
+  import ExpenseEditor, { type DateOption, type MoveTarget } from "./ExpenseEditor.svelte";
+  import ExpenseItemRow from "./ExpenseItemRow.svelte";
   import { toastAction, toastError, toastSuccess } from "#lib/toast.svelte";
-  import { highlightText } from "#lib/search";
 
   interface Props {
     /** Section title, e.g. "Husband Fixed Expenses". */
@@ -259,6 +263,8 @@
     footerValue?: number;
     /** Optional extra note row under the footer (label + value), e.g. remaining money. */
     footerNote?: { label: string; value: number };
+    /** Optional daily pace hint displayed next to/below the remaining note. */
+    footerPace?: { label: string; overspent?: boolean } | null;
     /** Optional plan/budget cap note row, e.g. the maximal planned budget. */
     footerPlan?: {
       label: string;
@@ -279,9 +285,11 @@
     dragGroup?: string;
     /** Called when an item from another (same-group) section is dropped here. */
     onExternalDrop?: (item: ExpenseItem, fromKey: string) => void;
+    /** Accessible move destinations (keyboard/mobile alternative to drag & drop). */
+    moveTargets?: { label: string; onMove: (item: ExpenseItem) => Promise<boolean> | boolean | void }[];
     /** Optional index (0–7) used for search filtering; maps to section 1–8. */
     sectionIndex?: number;
-    /** When set, item names containing this query will be highlighted with <mark>. */
+    /** When set, item names containing this query will be highlighted. */
     highlightedQuery?: string;
     /** When true, ask for confirmation before adding, editing, or deleting. */
     confirmChanges?: boolean;
@@ -313,29 +321,28 @@
     footerLabel,
     footerValue,
     footerNote,
+    footerPace = null,
     footerPlan,
     onChange,
     sectionKey,
     dragGroup,
     onExternalDrop,
+    moveTargets = [],
     highlightedQuery = "",
     confirmChanges = false,
     noRowShift = false,
     readOnly = false
   }: Props = $props();
 
-  /** Reactive labels so they follow the active language unless overridden. */
   const nameText = $derived(nameLabel ?? t("expense.nameLabel"));
   const amountText = $derived(amountLabel ?? t("expense.amountLabel"));
 
   // ── Date helpers ──────────────────────────────────────────────────────────
 
-  /** The locale currently in use for date formatting. */
   function dateLocale(): string {
     return lang.value === "id" ? "id-ID" : "en-US";
   }
 
-  /** "Fri, 13 Nov 2026" for a `YYYY-MM-DD` value. */
   function formatFullDate(value: string | undefined): string {
     const date = parseISODate(value);
     if (!date) return "";
@@ -347,14 +354,12 @@
     });
   }
 
-  /** Compact chip label, e.g. "24 Nov", for dates outside the recent window. */
   function shortDate(value: string): string {
     const date = parseISODate(value);
     if (!date) return value;
     return date.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" });
   }
 
-  /** Relative label for a `YYYY-MM-DD` value ("Today", "1 day ago", a date). */
   function relativeLabel(value: string | undefined): string {
     const date = parseISODate(value);
     if (!date) return t("expense.noDate");
@@ -367,22 +372,10 @@
 
   const periodRange = $derived(periodId ? periodDateRange(periodId) : null);
   const today = $derived(todayISO());
-  /** Inclusive bounds for the "other date" picker. */
   const dateFloor = $derived(periodRange?.start ?? toISODate(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() - 3)));
   const dateCeiling = $derived(periodId ? periodDateCeiling(periodId) : today);
-  /** Only a closed period uses absolute labels; the active one stays relative. */
   const isPastPeriod = $derived(periodRange ? periodRange.end < today : false);
 
-  interface DateOption {
-    /** `YYYY-MM-DD` value stored on the item. */
-    value: string;
-    /** Relative label, e.g. "Today" / "2 days ago". */
-    relative: string;
-    /** Human day + date, e.g. "Fri, 13 Nov 2026". */
-    detail: string;
-  }
-
-  /** Quick chips never reach before the active period's 25th start. */
   const quickDates = $derived(periodId ? periodQuickDates(periodId) : []);
   const dateOptions = $derived.by<DateOption[]>(() =>
     quickDates.map((value, offset) => ({
@@ -396,14 +389,12 @@
     }))
   );
 
-  /** Today's date, offered as the default when adding a new entry. */
   const todayValue = $derived(dateOptions[0]?.value ?? todayISO());
 
   function pickDate(value: string) {
     draft.date = value;
   }
 
-  /** Absolute labels for past-period dates instead of "37 days ago". */
   function dateBadgeLabel(value: string | undefined): string {
     if (!value) return t("expense.noDate");
     return isPastPeriod ? shortDate(value) : relativeLabel(value);
@@ -418,84 +409,61 @@
 
   // ── Amount input: thousands-separated text, digits only ───────────────────
 
-  /** Format a numeric amount as grouped digits, e.g. 1000000 -> "1.000.000". */
   function formatAmountInput(value: number | string): string {
     const digits = String(value ?? "").replace(/\D/g, "");
     if (!digits) return "";
     return Number(digits).toLocaleString("id-ID");
   }
 
-  /** Parse a formatted amount string back to a whole number. */
   function parseAmountInput(value: string): number {
     const digits = String(value ?? "").replace(/\D/g, "");
     return digits ? Number(digits) : 0;
   }
 
-  /** The amount shown in the draft editor, kept in sync with `draft.amount`. */
   let amountInput = $state("");
 
   function onAmountInput(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     amountInput = formatAmountInput(input.value);
     draft.amount = parseAmountInput(amountInput);
-    // Keep the live-formatted value in the DOM (caret stays at the end, which
-    // is the natural position when typing digits).
     input.value = amountInput;
   }
 
   // ── Payment method: preset base + optional bank / e-wallet ────────────────
 
-  /** Payment method choices, in display order. */
   const methodBaseOptions = $derived([
     { value: "qris", label: t("expense.methodQris") },
     { value: "transfer", label: t("expense.methodTransfer") },
     { value: "cash", label: t("expense.methodCash") }
   ]);
 
-  /** Selected base (`qris` | `transfer` | `cash`) for the open editor. */
   let methodBase = $state("");
-  /** Selected bank / e-wallet label for the open editor. */
   let methodChannel = $state("");
-  /**
-   * Stored value from an older free-text entry that matches no preset.
-   * Kept so editing such an item does not silently wipe its method.
-   */
   let methodLegacy = $state("");
 
-  /** Options for the second select; narrowed to banks for cash withdrawals. */
   const methodChannelOptions = $derived(channelsFor(methodBase));
-
-  /** Label of the second select ("Bank" for cash, "Bank / e-wallet" otherwise). */
   const channelLabel = $derived(
     methodBase === "cash" ? t("expense.methodChannelBank") : t("expense.methodChannel")
   );
-
-  /** True when the chosen base also offers a bank / e-wallet choice. */
   const needsChannel = $derived(isMethodBase(methodBase));
 
-  /**
-   * Clear the channel when the newly chosen method cannot use it (e.g. GoPay
-   * is not a bank, so it is dropped when switching to a cash withdrawal).
-   */
   function onMethodBaseChange() {
     methodLegacy = "";
     if (!channelsFor(methodBase).includes(methodChannel)) methodChannel = "";
   }
 
-  /** Value stored on the item: "QRIS · BRI", "Tarik tunai · BRI", or an old free-text entry. */
   function composeMethod(): string {
     const base = methodBaseOptions.find((option) => option.value === methodBase)?.label ?? "";
     if (!base) return methodLegacy;
-    // Guard against a stale channel that is not valid for this method.
     const channel = channelsFor(methodBase).includes(methodChannel) ? methodChannel : "";
     return joinMethod(base, channel);
   }
 
   let adding = $state(false);
   let editingId = $state<string | null>(null);
+  let saving = $state(false);
   let showAll = $state(false);
   let confirmDeleteId = $state<string | null>(null);
-  // A change awaiting confirmation because the month is not the active period.
   let pendingChange = $state<{ items: ExpenseItem[]; action: "add" | "edit" } | null>(null);
   let rootEl = $state<HTMLElement | null>(null);
 
@@ -515,8 +483,6 @@
   });
 
   function onRowPointerDown(e: PointerEvent, item: ExpenseItem) {
-    // Only start a drag from the drag handle, so scrolling/tapping elsewhere on
-    // the row still behaves normally (important on touch devices).
     if (readOnly) return;
     if (!(e.target as HTMLElement).closest(".drag-handle")) return;
     if (!rootEl) return;
@@ -536,14 +502,10 @@
   );
   const remaining = $derived(total - checkedTotal);
 
-  // Item order: unchecked first (so unpaid fixed expenses are visible first).
   const orderedItems = $derived(
     checkboxable ? [...items].sort((a, b) => Number(a.checked ?? false) - Number(b.checked ?? false)) : items
   );
 
-  // Every fixed expense is paid: fold the whole list away until the user
-  // expands it again with "View more". Skipped while searching, so matching
-  // rows stay visible.
   const allChecked = $derived(
     highlightedQuery.trim() === "" && allExpensesChecked(items, checkboxable)
   );
@@ -558,9 +520,6 @@
   }
 
   const visibleItems = $derived(computeVisible());
-  // Show the toggle whenever there is more to reveal, everything is paid (so the
-  // folded list can be reopened), or everything is visible (so the user can
-  // collapse back to "View less").
   const hasMore = $derived(
     showsViewMoreToggle({
       collapsible,
@@ -571,8 +530,6 @@
     })
   );
 
-  // Fold the list as soon as the last item gets checked, even when it was
-  // expanded at that moment. "View more" still reopens it afterwards.
   let wasAllChecked = false;
   $effect(() => {
     if (allChecked && !wasAllChecked) showAll = false;
@@ -590,8 +547,6 @@
       date: withDate ? dateCeiling : ""
     };
     amountInput = "";
-    // New entries default to the section's preferred method (e.g. QRIS from
-    // Bank Jago for salary spending), falling back to plain QRIS.
     const preferred = methodDefault ?? { base: "qris", channel: "" };
     methodBase = withMethod ? preferred.base : "";
     methodChannel = withMethod ? preferred.channel : "";
@@ -614,18 +569,12 @@
 
   /**
    * Focus the name field as soon as an editor mounts and keep it visible.
-   *
-   * An action is used instead of a `bind:this` ref: opening one editor while
-   * another closes mounts and unmounts in the same flush, so a ref shared by
-   * the two editors is nulled by whichever cleanup runs last and the focus call
-   * silently targets nothing (which also skips the reveal, leaving the new
-   * editor behind the keyboard).
+   * An action is used instead of a `bind:this` ref so swapping editors in one
+   * flush never loses the target ref.
    */
   function focusEditor(node: HTMLInputElement) {
     node.focus({ preventScroll: true });
     revealAboveKeyboard();
-    // The `slide` transition grows the editor over ~200ms, so measure again once
-    // it has settled; a no-op if the field has already lost focus.
     const timer = window.setTimeout(revealAboveKeyboard, 240);
     return {
       destroy() {
@@ -634,31 +583,16 @@
     };
   }
 
-  /** Sticky top bar height (60px) plus a little breathing room. */
   const TOPBAR_INSET = 68;
-
-  /**
-   * Keep the open editor above the on-screen keyboard.
-   *
-   * `focus()` uses `preventScroll` so the browser does not jump while the
-   * `slide` transition is still measuring the editor, but that also skips the
-   * browser's own reveal: a single `scrollIntoView` runs before the keyboard
-   * has animated in, so on phones the form ends up hidden behind it. The
-   * keyboard only shows up as a smaller `visualViewport`, so we watch that and
-   * scroll the editor clear of its bottom edge. `--keyboard-inset` pads the
-   * page bottom so an editor in the last section can still be lifted.
-   */
   let watchingKeyboard = false;
   let editorResize: ResizeObserver | null = null;
 
-  /** Height the keyboard hides at the bottom of the layout viewport. */
   function keyboardInset(): number {
     const viewport = window.visualViewport;
     if (!viewport) return 0;
     return Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
   }
 
-  /** Scroll the focused editor above the keyboard (no-op when none is open). */
   function revealAboveKeyboard() {
     const viewport = window.visualViewport;
     const active = document.activeElement;
@@ -666,8 +600,6 @@
 
     document.documentElement.style.setProperty("--keyboard-inset", `${keyboardInset()}px`);
 
-    // Show the whole editor when it fits, so Save stays reachable; a taller one
-    // is pinned just under the sticky top bar and scrolls from there.
     const editor = active.closest<HTMLElement>(".editor") ?? active;
     const rect = editor.getBoundingClientRect();
     const topLimit = viewport.offsetTop + TOPBAR_INSET;
@@ -676,18 +608,12 @@
 
     let delta = 0;
     if (rect.bottom > bottomLimit) {
-      // The bottom is hidden behind the keyboard: lift the editor fully into
-      // view, or — when it is taller than the space the keyboard leaves — pin
-      // its top under the bar so its fields and Save can be reached by
-      // scrolling instead of opening out of sight.
       delta = fits ? rect.bottom - bottomLimit : rect.top - topLimit;
     } else if (rect.top < topLimit) {
       delta = rect.top - topLimit;
     }
     if (Math.abs(delta) < 1) return;
 
-    // The app scrolls smoothly; bypass that so the reveal tracks the keyboard
-    // instead of animating behind it.
     const html = document.documentElement;
     const previous = html.style.scrollBehavior;
     html.style.scrollBehavior = "auto";
@@ -698,11 +624,6 @@
   function startKeyboardWatch() {
     if (watchingKeyboard) return;
     window.visualViewport?.addEventListener("resize", revealAboveKeyboard);
-    // With the keyboard already up, opening another editor does not resize the
-    // visual viewport, so nothing re-triggers the reveal. Watch the section box
-    // instead: it fires as the editor slides open (and as a closing one shifts
-    // the layout), which also covers the settle after `focusEditor`'s first
-    // measurement.
     if (typeof ResizeObserver !== "undefined" && rootEl) {
       editorResize = new ResizeObserver(() => revealAboveKeyboard());
       editorResize.observe(rootEl);
@@ -719,7 +640,6 @@
     document.documentElement.style.removeProperty("--keyboard-inset");
   }
 
-  // Watch the keyboard only while an editor is open, and clean up on unmount.
   $effect(() => {
     if (!adding && editingId === null) return;
     startKeyboardWatch();
@@ -727,54 +647,44 @@
   });
 
   // ── Change reporting ──────────────────────────────────────────────────────
-  /** Toast key for each kind of change the editor makes. */
   const TOAST_KEY: Record<"add" | "edit" | "delete", string> = {
     add: "toast.added",
     edit: "toast.updated",
     delete: "toast.deleted"
   };
 
-  /** Snapshot needed to put a deleted entry back from the undo toast. */
   interface UndoDelete {
     name: string;
     restore: () => unknown;
   }
 
-  /**
-   * Push a change to the parent and confirm it with a toast.
-   *
-   * The editor closes straight away; the parent's `onChange` may return the
-   * write's promise, and a `false` result (or a rejection) reports a failure
-   * instead. Checkbox toggles use this path too, so every Firebase write has
-   * visible success/failure feedback.
-   */
-  function applyChange(
+  async function applyChange(
     nextItems: ExpenseItem[],
     action: "add" | "edit" | "delete",
     undo?: UndoDelete
-  ) {
-    if (readOnly) return;
+  ): Promise<boolean> {
+    if (readOnly) return false;
     let result: unknown;
     try {
       result = onChange(nextItems);
     } catch (error) {
       console.error("Failed to update expenses:", error);
       toastError(t("toast.saveFailed"));
-      return;
+      return false;
     }
-    void reportChange(result, action, undo);
+    return reportChange(result, action, undo);
   }
 
   async function reportChange(
     result: unknown,
     action: "add" | "edit" | "delete",
     undo?: UndoDelete
-  ) {
+  ): Promise<boolean> {
     try {
       const saved = await result;
       if (saved === false) {
         toastError(t("toast.saveFailed"));
-        return;
+        return false;
       }
       if (undo && action === "delete") {
         toastAction(t("toast.itemDeleted", { name: undo.name }), t("common.undo"), () => {
@@ -789,57 +699,74 @@
             }
           );
         });
-        return;
+        return true;
       }
       toastSuccess(t(TOAST_KEY[action]));
+      return true;
     } catch (error) {
       console.error("Failed to update expenses:", error);
       toastError(t("toast.saveFailed"));
+      return false;
     }
   }
 
-  function commit() {
-    if (readOnly || !canCommit) return;
+  function buildCleanDraft(): ExpenseItem | null {
     const existingItem = items.find((item) => item.id === draft.id);
     const clean: ExpenseItem = {
       id: draft.id || makeId(),
       name: draft.name.trim(),
       amount: parseAmountInput(amountInput) || Number(draft.amount) || 0,
-      checked: existingItem?.checked ?? draft.checked ?? false
+      checked: existingItem?.checked ?? draft.checked ?? false,
+      createdAt: existingItem?.createdAt ?? draft.createdAt,
+      updatedAt: existingItem?.updatedAt ?? draft.updatedAt
     };
     if (withMethod) clean.method = composeMethod();
     if (withDate) {
       const date = draft.date ?? "";
       if (date && !isDateWithin(date, dateFloor, dateCeiling)) {
         toastError(t("expense.dateOutOfRange", { min: dateFloor, max: dateCeiling }));
-        return;
+        return null;
       }
       clean.date = date;
     }
+    return clean;
+  }
+
+  async function commit() {
+    if (readOnly || !canCommit || saving) return;
+    const clean = buildCleanDraft();
+    if (!clean) return;
 
     const exists = items.some((item) => item.id === clean.id);
     const nextItems = exists
       ? items.map((item) => (item.id === clean.id ? clean : item))
       : [...items, clean];
 
-    // Editing an inactive month requires an explicit confirmation first.
     if (confirmChanges) {
       pendingChange = { items: nextItems, action: exists ? "edit" : "add" };
       return;
     }
 
-    applyChange(nextItems, exists ? "edit" : "add");
-    adding = false;
-    editingId = null;
+    saving = true;
+    const saved = await applyChange(nextItems, exists ? "edit" : "add");
+    saving = false;
+    if (saved) {
+      adding = false;
+      editingId = null;
+    }
   }
 
-  /** Apply the pending add/edit after the user confirms. */
-  function confirmPending() {
-    if (readOnly || !pendingChange) return;
-    applyChange(pendingChange.items, pendingChange.action);
+  async function confirmPending() {
+    if (readOnly || !pendingChange || saving) return;
+    const pending = pendingChange;
     pendingChange = null;
-    adding = false;
-    editingId = null;
+    saving = true;
+    const saved = await applyChange(pending.items, pending.action);
+    saving = false;
+    if (saved) {
+      adding = false;
+      editingId = null;
+    }
   }
 
   function cancelPending() {
@@ -847,8 +774,30 @@
   }
 
   function cancel() {
+    if (saving) return;
     adding = false;
     editingId = null;
+  }
+
+  function editorMoveTargets(item: ExpenseItem): MoveTarget[] {
+    return moveTargets.map((target) => ({
+      label: target.label,
+      onMove: () => {
+        if (saving || readOnly) return;
+        const clean = buildCleanDraft();
+        if (!clean) return;
+        saving = true;
+        void Promise.resolve(target.onMove(clean)).then(
+          (ok) => {
+            saving = false;
+            if (ok !== false) editingId = null;
+          },
+          () => {
+            saving = false;
+          }
+        );
+      }
+    }));
   }
 
   function remove(id: string) {
@@ -856,7 +805,7 @@
     const target = items.find((item) => item.id === id);
     if (!target) return;
     const before = [...items];
-    applyChange(before.filter((item) => item.id !== id), "delete", {
+    void applyChange(before.filter((item) => item.id !== id), "delete", {
       name: target.name,
       restore: () => onChange(before)
     });
@@ -875,7 +824,7 @@
 
   function toggleCheck(id: string) {
     if (readOnly || checkboxesDisabled) return;
-    applyChange(
+    void applyChange(
       items.map((item) => (item.id === id ? { ...item, checked: !item.checked } : item)),
       "edit"
     );
@@ -904,290 +853,102 @@
   </div>
 
   {#if adding && !readOnly}
-    <div class="editor" in:slide={motionFade(MOTION.fast)}>
-      <div class="editor-fields">
-        <label class="field">
-          <span>{nameText}</span>
-          <input
-            type="text"
-            use:focusEditor
-            bind:value={draft.name}
-            placeholder={t("expense.namePlaceholder")}
-            onkeydown={(e) => e.key === "Enter" && commit()}
-          />
-          {#if !hasName}
-            <span class="editor-hint" transition:fade={motionFade(MOTION.fast)}>{t("expense.nameRequired")}</span>
-          {/if}
-        </label>
-        <label class="field">
-          <span>{amountText}</span>
-          <input
-            class="amount-input"
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            value={amountInput}
-            oninput={onAmountInput}
-            placeholder="0"
-            onkeydown={(e) => e.key === "Enter" && commit()}
-          />
-          {#if !hasAmount}
-            <span class="editor-hint" transition:fade={motionFade(MOTION.fast)}>{t("expense.amountRequired")}</span>
-          {/if}
-        </label>
-        {#if withMethod}
-          <label class="field method-field" class:wide={!needsChannel}>
-            <span>{t("expense.method")}</span>
-            <select bind:value={methodBase} onchange={onMethodBaseChange}>
-              {#if methodLegacy && !methodBase}
-                <option value="">{methodLegacy}</option>
-              {/if}
-              {#each methodBaseOptions as option (option.value)}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
-          </label>
-          {#if needsChannel}
-            <label class="field method-field">
-              <span>{channelLabel}</span>
-              <select bind:value={methodChannel}>
-                <option value="">{t("expense.methodChannelAny")}</option>
-                {#each methodChannelOptions as channel (channel)}
-                  <option value={channel}>{channel}</option>
-                {/each}
-              </select>
-            </label>
-          {/if}
-        {/if}
-        {#if withDate}
-          {#if isPastPeriod}
-            <label class="field date-field">
-              <span>{t("expense.date")}</span>
-              <input
-                type="date"
-                bind:value={draft.date}
-                min={dateFloor}
-                max={dateCeiling}
-              />
-              <span class="date-preview field-hint">
-                {#if draft.date}
-                  🗓 {dateSummary(draft.date)}
-                {:else}
-                  {t("expense.noDate")}
-                {/if}
-              </span>
-            </label>
-          {:else}
-            <div class="field date-field">
-              <span>{t("expense.date")}</span>
-              <div class="date-quick" role="group" aria-label={t("expense.date")}>
-                {#each dateOptions as option (option.value)}
-                  <button
-                    type="button"
-                    class="date-chip"
-                    class:active={draft.date === option.value}
-                    onclick={() => pickDate(option.value)}
-                    title={option.detail}
-                  >
-                    <span class="date-chip-relative">{option.relative}</span>
-                  </button>
-                {/each}
-              </div>
-              <label class="date-custom">
-                <span class="date-custom-label">{t("expense.dateOther")}</span>
-                <input
-                  type="date"
-                  bind:value={draft.date}
-                  min={dateFloor}
-                  max={todayValue}
-                />
-              </label>
-              <span class="date-preview field-hint">
-                {#if draft.date}
-                  🗓 {relativeLabel(draft.date)} · {formatFullDate(draft.date)}
-                {:else}
-                  {t("expense.noDate")}
-                {/if}
-              </span>
-            </div>
-          {/if}
-        {/if}
-      </div>
-      <div class="editor-actions">
-        <button class="btn-save" onclick={commit} disabled={!canCommit}>{t("expense.add")}</button>
-        <button class="btn-cancel" onclick={cancel}>{t("expense.cancel")}</button>
-      </div>
+    <div in:slide={motionFade(MOTION.fast)}>
+      <ExpenseEditor
+        mode="add"
+        {nameText}
+        {amountText}
+        bind:draft
+        {amountInput}
+        {hasName}
+        {hasAmount}
+        {canCommit}
+        {saving}
+        {withMethod}
+        bind:methodBase
+        bind:methodChannel
+        {methodLegacy}
+        {methodBaseOptions}
+        {methodChannelOptions}
+        {channelLabel}
+        {needsChannel}
+        {withDate}
+        {isPastPeriod}
+        {dateOptions}
+        {dateFloor}
+        {dateCeiling}
+        {todayValue}
+        {focusEditor}
+        {onAmountInput}
+        {onMethodBaseChange}
+        onPickDate={pickDate}
+        {dateSummary}
+        {relativeLabel}
+        {formatFullDate}
+        onCommit={commit}
+        onCancel={cancel}
+      />
     </div>
   {/if}
 
   {#if items.length}
     <ul class="items">
       {#each visibleItems as item (item.id)}
-        <li
-          class="item"
-          class:editing={editingId === item.id}
-          class:checked={item.checked}
-          class:no-shift={noRowShift}
-          class:draggable={!readOnly && !!sectionKey && !!dragGroup}
-          onpointerdown={(e) => onRowPointerDown(e, item)}
-        >
-          <span class="item-left">
-            {#if !readOnly && sectionKey && dragGroup}
-              <span class="drag-handle" aria-hidden="true" title={t("expense.dragToMove")}>⠿</span>
-            {/if}
-            {#if checkboxable}
-              <label
-                class="check"
-                title={checkboxesDisabled
-                  ? t("expense.checkLocked")
-                  : item.checked
-                    ? t("expense.markUnpaid")
-                    : t("expense.markPaid")}
-              >
-                <input
-                  type="checkbox"
-                  checked={item.checked}
-                  disabled={readOnly || checkboxesDisabled}
-                  aria-label={item.checked ? t("expense.markUnpaid") : t("expense.markPaid")}
-                  onchange={() => toggleCheck(item.id)}
-                />
-                <span class="checkmark"></span>
-              </label>
-            {/if}
-            <span class="item-name">
-              {@html highlightText(item.name, highlightedQuery)}
-              {#if item.method}<span class="tag">{item.method}</span>{/if}
-              {#if withDate && item.date}
-                <span class="date-badge" title={formatFullDate(item.date)}>
-                  <span class="date-badge-relative">{dateBadgeLabel(item.date)}</span>
-                  <span class="date-badge-detail">{formatFullDate(item.date)}</span>
-                </span>
-              {/if}
-            </span>
-          </span>
-          <span class="item-right">
-            <span class="item-amount">{formatCurrency(item.amount)}</span>
-            {#if !readOnly}
-              <button class="icon-btn" title={t("expense.edit")} aria-label={t("expense.edit")} onclick={() => startEdit(item)}>
-                <svg viewBox="0 0 24 24" class="icon-btn-svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
-                </svg>
-              </button>
-              <button class="icon-btn danger" title={t("expense.delete")} onclick={() => askRemove(item.id)}>✕</button>
-            {/if}
-          </span>
-        </li>
+        <ExpenseItemRow
+          {item}
+          {checkboxable}
+          {checkboxesDisabled}
+          {readOnly}
+          {noRowShift}
+          isEditing={editingId === item.id}
+          isDraggable={!readOnly && !!sectionKey && !!dragGroup}
+          {withDate}
+          dateBadge={withDate && item.date ? dateBadgeLabel(item.date) : ""}
+          dateFull={withDate && item.date ? formatFullDate(item.date) : ""}
+          {highlightedQuery}
+          onPointerDown={(e) => onRowPointerDown(e, item)}
+          onToggleCheck={() => toggleCheck(item.id)}
+          onStartEdit={() => startEdit(item)}
+          onAskRemove={() => askRemove(item.id)}
+        />
 
         {#if editingId === item.id && !readOnly}
           <li class="editor-item" in:slide={motionFade(MOTION.fast)}>
-            <div class="editor">
-              <div class="editor-fields">
-                <label class="field">
-                  <span>{nameText}</span>
-                  <input type="text" use:focusEditor bind:value={draft.name} placeholder={t("expense.namePlaceholder")} onkeydown={(e) => e.key === "Enter" && commit()} />
-                  {#if !hasName}
-                    <span class="editor-hint" transition:fade={motionFade(MOTION.fast)}>{t("expense.nameRequired")}</span>
-                  {/if}
-                </label>
-                <label class="field">
-                  <span>{amountText}</span>
-                  <input
-                    class="amount-input"
-                    type="text"
-                    inputmode="numeric"
-                    autocomplete="off"
-                    value={amountInput}
-                    oninput={onAmountInput}
-                    placeholder="0"
-                    onkeydown={(e) => e.key === "Enter" && commit()}
-                  />
-                  {#if !hasAmount}
-                    <span class="editor-hint" transition:fade={motionFade(MOTION.fast)}>{t("expense.amountRequired")}</span>
-                  {/if}
-                </label>
-                {#if withMethod}
-                  <label class="field method-field" class:wide={!needsChannel}>
-                    <span>{t("expense.method")}</span>
-                    <select bind:value={methodBase} onchange={onMethodBaseChange}>
-                      {#if methodLegacy && !methodBase}
-                        <option value="">{methodLegacy}</option>
-                      {/if}
-                      {#each methodBaseOptions as option (option.value)}
-                        <option value={option.value}>{option.label}</option>
-                      {/each}
-                    </select>
-                  </label>
-                  {#if needsChannel}
-                    <label class="field method-field">
-                      <span>{channelLabel}</span>
-                      <select bind:value={methodChannel}>
-                        <option value="">{t("expense.methodChannelAny")}</option>
-                        {#each methodChannelOptions as channel (channel)}
-                          <option value={channel}>{channel}</option>
-                        {/each}
-                      </select>
-                    </label>
-                  {/if}
-                {/if}
-                {#if withDate}
-                  {#if isPastPeriod}
-                    <label class="field date-field">
-                      <span>{t("expense.date")}</span>
-                      <input
-                        type="date"
-                        bind:value={draft.date}
-                        min={dateFloor}
-                        max={dateCeiling}
-                      />
-                      <span class="date-preview field-hint">
-                        {#if draft.date}
-                          🗓 {dateSummary(draft.date)}
-                        {:else}
-                          {t("expense.noDate")}
-                        {/if}
-                      </span>
-                    </label>
-                  {:else}
-                    <div class="field date-field">
-                      <span>{t("expense.date")}</span>
-                      <div class="date-quick" role="group" aria-label={t("expense.date")}>
-                        {#each dateOptions as option (option.value)}
-                          <button
-                            type="button"
-                            class="date-chip"
-                            class:active={draft.date === option.value}
-                            onclick={() => pickDate(option.value)}
-                            title={option.detail}
-                          >
-                            <span class="date-chip-relative">{option.relative}</span>
-                          </button>
-                        {/each}
-                      </div>
-                      <label class="date-custom">
-                        <span class="date-custom-label">{t("expense.dateOther")}</span>
-                        <input
-                          type="date"
-                          bind:value={draft.date}
-                          min={dateFloor}
-                          max={todayValue}
-                        />
-                      </label>
-                      <span class="date-preview field-hint">
-                        {#if draft.date}
-                          🗓 {relativeLabel(draft.date)} · {formatFullDate(draft.date)}
-                        {:else}
-                          {t("expense.noDate")}
-                        {/if}
-                      </span>
-                    </div>
-                  {/if}
-                {/if}
-              </div>
-              <div class="editor-actions">
-                <button class="btn-save" onclick={commit} disabled={!canCommit}>{t("expense.saveChanges")}</button>
-                <button class="btn-cancel" onclick={cancel}>{t("expense.cancel")}</button>
-              </div>
-            </div>
+            <ExpenseEditor
+              mode="edit"
+              {nameText}
+              {amountText}
+              bind:draft
+              {amountInput}
+              {hasName}
+              {hasAmount}
+              {canCommit}
+              {saving}
+              {withMethod}
+              bind:methodBase
+              bind:methodChannel
+              {methodLegacy}
+              {methodBaseOptions}
+              {methodChannelOptions}
+              {channelLabel}
+              {needsChannel}
+              {withDate}
+              {isPastPeriod}
+              {dateOptions}
+              {dateFloor}
+              {dateCeiling}
+              {todayValue}
+              moveTargets={editorMoveTargets(item)}
+              {focusEditor}
+              {onAmountInput}
+              {onMethodBaseChange}
+              onPickDate={pickDate}
+              {dateSummary}
+              {relativeLabel}
+              {formatFullDate}
+              onCommit={commit}
+              onCancel={cancel}
+            />
           </li>
         {/if}
       {/each}
@@ -1246,7 +1007,12 @@
 
   {#if footerNote}
     <div class="section-note">
-      <span>{footerNote.label}</span>
+      <span class="section-note-copy">
+        <span>{footerNote.label}</span>
+        {#if footerPace}
+          <span class="section-note-pace" class:overspent={footerPace.overspent}>{footerPace.label}</span>
+        {/if}
+      </span>
       <span class="section-note-value" class:negative={footerNote.value < 0}>{formatCurrency(footerNote.value)}</span>
     </div>
   {/if}
@@ -1316,155 +1082,12 @@
   .teal .section-head { background: color-mix(in srgb, var(--accent-teal) 7%, transparent); }
   .teal .badge { background: color-mix(in srgb, var(--accent-teal) 15%, transparent); color: var(--accent-teal); }
 
-  .editor { padding: 1rem 1.25rem; background: var(--bg); border-bottom: 1px solid var(--surface-border); }
   .editor-item { list-style: none; background: var(--bg); border-bottom: 1px solid var(--surface-border); }
-  .editor-item .editor { border-bottom: none; }
-  .editor-fields { display: grid; grid-template-columns: 1.4fr 1fr; gap: 0.75rem; }
-  .field { display: flex; flex-direction: column; gap: 0.3rem; }
-  /* Form labels stay in sentence case, like the dashboard quick-add sheet;
-     uppercase is reserved for section/card captions. */
-  /* Only the field's own label; hints and date details keep their gold colour. */
-  .field > span:first-child { font-size: 0.7rem; font-weight: 700; color: var(--text-secondary); }
-  .field input { width: 100%; padding: 0.55rem 0.75rem; border: 1px solid var(--surface-border); border-radius: var(--radius-sm); background: var(--surface); font-size: 0.875rem; color: var(--text-primary); }
-  .field input:focus { outline: none; border-color: var(--accent-gold); box-shadow: var(--focus-ring-gold); }
-  .field input.amount-input { font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: 0.01em; }
-
-  /* Payment method: two native selects (method, then bank / e-wallet). The
-     native arrow is replaced with a chevron so it never sits on the border. */
-  .field select {
-    width: 100%;
-    padding: 0.55rem 2.1rem 0.55rem 0.75rem;
-    border: 1px solid var(--surface-border);
-    border-radius: var(--radius-sm);
-    background-color: var(--surface);
-    font-size: 0.875rem;
-    color: var(--text-primary);
-    appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23807a74' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 0.65rem center;
-    background-size: 14px;
-    cursor: pointer;
-    text-overflow: ellipsis;
-  }
-  .field select:focus { outline: none; border-color: var(--accent-gold); box-shadow: var(--focus-ring-gold); }
-  /* Shown alone when no preset is matched (legacy value): let it fill the row. */
-  .method-field.wide { grid-column: 1 / -1; }
-
-  /* Date capture: quick-pick chips + a native picker + a live preview.
-     Four even columns with the dashboard's compact colours, but the pill
-     radius this page had before; the full date stays in the tooltip/preview. */
-  .date-field { grid-column: 1 / -1; }
-  .date-quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
-  .date-chip {
-    display: inline-flex; align-items: center; justify-content: center;
-    padding: 0.4rem 0.15rem;
-    border: 1px solid var(--surface-border);
-    border-radius: var(--radius-pill);
-    background: var(--bg-muted);
-    color: var(--text-secondary);
-    font-size: 0.7rem; font-weight: 700; line-height: 1.2;
-  }
-  .date-chip:hover { border-color: var(--accent-gold); }
-  .date-chip.active {
-    border-color: var(--accent-gold);
-    background: var(--accent-gold-light);
-    color: var(--text-primary);
-  }
-  .date-custom { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.45rem; }
-  .date-custom-label { font-size: var(--fs-caption); font-weight: 600; color: var(--text-tertiary); white-space: nowrap; }
-  .date-custom input { flex: 1; padding: 0.4rem 0.6rem; border: 1px solid var(--surface-border); border-radius: var(--radius-sm); background: var(--surface); font-size: 0.8rem; color: var(--text-primary); }
-  .date-custom input:focus { outline: none; border-color: var(--accent-gold); box-shadow: var(--focus-ring-gold); }
-  .date-field > input[type="date"] { width: 100%; min-height: 44px; }
-  /* The hint look comes from the shared `.field-hint` (app.css); this only
-     holds the layout. "No date" and a picked date share it, so only the text
-     and the icon tell them apart. */
-  .date-preview { margin-top: 0.45rem; }
-  .editor-actions { display: flex; gap: 0.6rem; justify-content: flex-end; align-items: center; margin-top: 0.85rem; }
-  /* Same look as `.field-hint`, under its own input. Mounted only while the
-     field is empty, so a filled field leaves no extra gap; `fade` animates
-     the appearance without animating layout height. */
-  .editor-hint {
-    font-size: var(--fs-caption); font-weight: 600; color: var(--accent-gold);
-  }
-  .btn-save { padding: 0.5rem 1.05rem; border-radius: var(--radius-sm); background: var(--text-primary); color: var(--bg); font-size: 0.8rem; font-weight: 600; }
-  .btn-save:hover { opacity: 0.88; }
-  .btn-save:disabled { opacity: 0.4; cursor: not-allowed; }
-  .btn-cancel { padding: 0.5rem 1.05rem; border-radius: var(--radius-sm); background: transparent; border: 1px solid var(--surface-border); color: var(--text-secondary); font-size: 0.8rem; font-weight: 600; }
-  .btn-cancel:hover { background: var(--bg-muted); }
+  .editor-item :global(.editor) { border-bottom: none; }
 
   .items { list-style: none; }
-  .item { display: flex; align-items: center; justify-content: space-between; gap: 0.85rem; padding: 0.7rem 1.25rem; border-bottom: 1px solid var(--bg-muted); transition: background var(--dur-fast) var(--ease-out), padding-left var(--dur-base) var(--ease-out); }
-  .item.draggable { cursor: grab; }
-  .item.draggable:active { cursor: grabbing; }
-  .item:last-child { border-bottom: none; }
-  .item:hover { background: var(--bg); padding-left: 1.5rem; }
-  /* Income sections (1 & 2) keep rows in place: no slide on hover. The flag is
-     applied on both the section and each row so the override always wins. */
-  .no-shift .item:hover,
-  .item.no-shift:hover { padding-left: 1.25rem; }
   .no-shift:hover .badge,
   .section.no-shift:hover .badge { transform: none; }
-  .item.editing { background: color-mix(in srgb, var(--accent-gold) 8%, transparent); }
-  .item.checked .item-name { text-decoration: line-through; color: var(--text-tertiary); }
-  .item.checked .item-amount { color: var(--text-tertiary); }
-  .item-left { display: flex; align-items: center; gap: 0.6rem; min-width: 0; flex: 1; }
-  .drag-handle {
-    flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
-    width: 22px; height: 22px; border-radius: 6px;
-    color: var(--text-tertiary); font-size: 15px; line-height: 1;
-    cursor: grab; touch-action: none; user-select: none;
-    transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-  }
-  .drag-handle:hover { background: var(--bg-muted); color: var(--text-primary); }
-  .check { display: inline-flex; align-items: center; cursor: pointer; flex-shrink: 0; }
-  .check input { position: absolute; opacity: 0; width: 0; height: 0; }
-  .checkmark {
-    width: 18px; height: 18px; border-radius: 5px;
-    border: 2px solid var(--surface-border); background: var(--surface);
-    display: inline-flex; align-items: center; justify-content: center;
-    transition: background var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-spring); font-size: 11px; color: var(--on-accent);
-  }
-  .check:hover .checkmark { border-color: var(--accent-gold); transform: scale(1.08); }
-  .check:active .checkmark { transform: scale(0.92); }
-  .check input:checked + .checkmark { background: var(--accent-teal); border-color: var(--accent-teal); }
-  .check input:checked + .checkmark::after { content: "✓"; animation: popIn var(--dur-base) var(--ease-spring) backwards; }
-  .item-name { font-size: 0.86rem; font-weight: 500; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
-  .tag { font-size: 0.68rem; font-weight: 600; padding: 0.12rem 0.45rem; border-radius: 4px; background: color-mix(in srgb, var(--accent-blue) 10%, transparent); color: var(--accent-blue-ink); }
-  .date-badge {
-    display: inline-flex; align-items: center; gap: 0.35rem;
-    font-size: 0.66rem; font-weight: 600;
-    padding: 0.12rem 0.5rem;
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--accent-gold) 12%, transparent);
-    color: var(--accent-gold);
-    border: 1px solid color-mix(in srgb, var(--accent-gold) 30%, transparent);
-    white-space: nowrap;
-  }
-  .date-badge-relative { font-weight: 700; }
-  .date-badge-detail {
-    font-weight: 500; color: var(--text-tertiary);
-    padding-left: 0.35rem;
-    border-left: 1px solid color-mix(in srgb, var(--accent-gold) 30%, transparent);
-  }
-  .rose .date-badge {
-    background: color-mix(in srgb, var(--accent-rose) 12%, transparent);
-    color: var(--accent-rose);
-    border-color: color-mix(in srgb, var(--accent-rose) 30%, transparent);
-  }
-  .rose .date-badge-detail { border-left-color: color-mix(in srgb, var(--accent-rose) 30%, transparent); }
-  .blue .date-badge {
-    background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
-    color: var(--accent-blue);
-    border-color: color-mix(in srgb, var(--accent-blue) 30%, transparent);
-  }
-  .blue .date-badge-detail { border-left-color: color-mix(in srgb, var(--accent-blue) 30%, transparent); }
-  .item-right { display: flex; align-items: center; gap: 0.6rem; flex-shrink: 0; }
-  .item-amount { font-size: 0.86rem; font-weight: 600; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .icon-btn { width: 26px; height: 26px; border-radius: var(--radius-sm); background: transparent; color: var(--text-tertiary); font-size: 0.75rem; display: flex; align-items: center; justify-content: center; }
-  .icon-btn-svg { width: 14px; height: 14px; }
-  .icon-btn:hover { background: var(--bg-muted); color: var(--text-primary); }
-  .icon-btn.danger:hover { background: var(--danger-light); color: var(--danger); }
 
   .empty { padding: 1rem 1.25rem; font-size: 0.82rem; color: var(--text-tertiary); }
 
@@ -1479,7 +1102,6 @@
   .more-btn:hover { background: var(--surface); color: var(--accent-gold); }
   .more-arrow { font-size: 0.8rem; line-height: 1; }
 
-  /* Totals stand out from the list items: a tinted, accented callout row. */
   .section-footer {
     display: flex; justify-content: space-between; align-items: center;
     padding: 0.7rem 1.25rem; font-size: 0.8rem; font-weight: 600;
@@ -1504,10 +1126,6 @@
   .section-footer .negative,
   .footer-check-stats .footer-remaining.negative { color: var(--danger); }
 
-  /* Sections 3 & 4 only (fixed expenses, the `checkboxable` footers).
-     On phones the label and the two-value totals no longer sit comfortably side
-     by side; centring the small label against a wrapped value block looked
-     unbalanced. Stack them: label on top, totals underneath, both flush left. */
   @media (max-width: 768px) {
     .section-footer.stackable {
       flex-direction: column;
@@ -1534,8 +1152,11 @@
     background: color-mix(in srgb, var(--footer-accent, var(--accent-blue)) 7%, transparent);
     color: var(--text-secondary);
   }
+  .section-note-copy { display: flex; flex-direction: column; gap: 0.12rem; min-width: 0; }
+  .section-note-pace { font-size: var(--fs-caption); font-weight: 600; color: var(--text-tertiary); }
+  .section-note-pace.overspent { color: var(--danger); }
   .section-note.plan { background: transparent; border-top-style: dashed; color: var(--text-tertiary); }
-  .section-note .section-note-value { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .section-note .section-note-value { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .section-note .section-note-value.negative { color: var(--danger); }
 
   .section-note.plan-toggle { justify-content: flex-start; gap: 0.6rem; border-top: none; background: transparent; }
@@ -1593,18 +1214,10 @@
     margin: -0.6rem 0 1.1rem; text-align: left;
   }
   .modal-actions { display: flex; gap: 0.6rem; justify-content: center; }
+  .btn-cancel { padding: 0.5rem 1.05rem; border-radius: var(--radius-sm); background: transparent; border: 1px solid var(--surface-border); color: var(--text-secondary); font-size: 0.8rem; font-weight: 600; }
+  .btn-cancel:hover { background: var(--bg-muted); }
   .btn-danger { padding: 0.55rem 1.15rem; border-radius: var(--radius-sm); background: var(--danger); color: var(--on-accent); font-size: 0.825rem; font-weight: 700; }
   .btn-danger:hover { background: color-mix(in srgb, var(--danger) 85%, #000); }
-
-  @media (max-width: 640px) {
-    .editor-fields { grid-template-columns: 1fr; }
-    .method-field.wide { grid-column: auto; }
-
-    /* Phones: trim the horizontal padding so names, the date badge and the
-       amount keep more room without changing the row's alignment. */
-    .item { padding: 0.7rem 1rem; gap: 0.6rem; }
-    .item-right { gap: 0.5rem; }
-  }
 
   :global(body.drag-in-progress) { cursor: grabbing; }
   :global(body.drag-in-progress *) { cursor: grabbing; }
@@ -1620,14 +1233,5 @@
     outline: 2px dashed var(--accent-blue);
     outline-offset: -2px;
     border-radius: var(--radius-lg);
-  }
-
-  /* Search highlight for matched item names (rendered via {@html}). */
-  :global(mark) {
-    background: var(--accent-gold);
-    color: var(--on-accent);
-    padding: 0 0.15rem;
-    border-radius: 2px;
-    font-weight: 600;
   }
 </style>

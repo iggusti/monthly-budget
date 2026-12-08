@@ -31,6 +31,24 @@ function revokeKeyword() {
   localStorage.removeItem("fhb-auth");
 }
 
+/**
+ * Ensure Firebase has an active anonymous session once the keyword gate has
+ * been passed (recovering silently if IndexedDB/session storage was cleared
+ * separately from `localStorage`).
+ */
+export async function ensureAuthSession(): Promise<string | null> {
+  if (!isKeywordGranted()) return null;
+  try {
+    await auth.authStateReady();
+    if (auth.currentUser) return auth.currentUser.uid;
+    const credential = await signInAnonymously(auth);
+    return credential.user?.uid ?? null;
+  } catch (error) {
+    console.error("Failed to restore anonymous auth session:", error);
+    return auth.currentUser?.uid ?? null;
+  }
+}
+
 /** Verify the keyword and start an anonymous Firebase session. */
 export async function login(keyword: string): Promise<boolean> {
   if (keyword.trim().toLowerCase() !== KEYWORD) return false;
@@ -72,7 +90,7 @@ export async function logout(): Promise<void> {
   }
 }
 
-/** Convenience: authenticated means both gates passed. */
+/** Convenience: authenticated means keyword gate passed and (when available) Firebase session ready. */
 export function isAuthenticated(): boolean {
   return isKeywordGranted();
 }

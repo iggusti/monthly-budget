@@ -13,6 +13,7 @@ const helpers = require("./notify-helpers");
 const OUTBOX = "notification-outbox";
 const DEVICES = "devices";
 const MAX_JOBS = 25;
+const MAX_PRUNE = 100;
 const MAX_ATTEMPTS = 5;
 const STALE_AFTER_MS = 10 * 60 * 1000;
 const SEND_SPACING_MS = 1200; // Telegram allows roughly one message per second per chat.
@@ -42,6 +43,28 @@ async function resetStaleJobs(db) {
   }
   await batch.commit();
   return stale.length;
+}
+
+/** Remove aged completed/failed outbox jobs so the collection stays compact. */
+async function pruneOldJobs(db) {
+  try {
+    const snapshot = await db
+      .collection(OUTBOX)
+      .where("status", "in", ["sent", "error"])
+      .limit(MAX_PRUNE)
+      .get();
+    const nowMs = Date.now();
+    const prunable = snapshot.docs.filter((entry) => helpers.isPrunableJob(entry.data(), nowMs));
+    if (prunable.length === 0) return 0;
+
+    const batch = db.batch();
+    for (const entry of prunable) batch.delete(entry.ref);
+    await batch.commit();
+    return prunable.length;
+  } catch (error) {
+    console.error("Failed to prune old outbox jobs:", error);
+    return 0;
+  }
 }
 
 /**
@@ -206,8 +229,10 @@ async function main() {
     }
   }
 
+  const pruned = await pruneOldJobs(db);
+
   console.log(
-    `Telegram sender: ${jobs.length} claimed, ${reset} reset, ${sent} sent, ${skipped} skipped, ${failed} failed`
+    `Telegram sender: ${jobs.length} claimed, ${reset} reset, ${sent} sent, ${skipped} skipped, ${failed} failed, ${pruned} pruned`
   );
 }
 

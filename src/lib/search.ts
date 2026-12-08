@@ -71,8 +71,35 @@ export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export interface HighlightSegment {
+  text: string;
+  match: boolean;
+}
+
+/** Split `name` into plain and matched runs so templates never need `{@html}`. */
+export function highlightSegments(name: string, query: string): HighlightSegment[] {
+  const trimmed = query.trim();
+  if (!trimmed) return name ? [{ text: name, match: false }] : [];
+  const regex = new RegExp(`(${escapeRegExp(trimmed)})`, "gi");
+  return name
+    .split(regex)
+    .map((part, index) => ({ text: part, match: index % 2 === 1 }))
+    .filter((segment) => segment.text.length > 0);
+}
+
 export function highlightText(name: string, query: string): string {
-  if (!query.trim()) return name;
-  const regex = new RegExp(`(${escapeRegExp(query)})`, "gi");
-  return name.replace(regex, "<mark>$1</mark>");
+  return highlightSegments(name, query)
+    .map((segment) =>
+      segment.match ? `<mark>${escapeHtml(segment.text)}</mark>` : escapeHtml(segment.text)
+    )
+    .join("");
 }

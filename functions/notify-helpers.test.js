@@ -378,3 +378,20 @@ describe("delivery safety", () => {
     expect(sends[0]).toMatchObject({ recipient: "wife", lang: "id", chatId: "222" });
   });
 });
+
+
+describe("isPrunableJob", () => {
+  const now = Date.parse("2026-12-01T00:00:00.000Z");
+
+  it("prunes sent jobs past 14 days and error jobs past 30 days", () => {
+    expect(helpers.isPrunableJob({ status: "sent", processedAt: "2026-11-16T00:00:00.000Z" }, now)).toBe(true);
+    expect(helpers.isPrunableJob({ status: "sent", processedAt: "2026-11-25T00:00:00.000Z" }, now)).toBe(false);
+    expect(helpers.isPrunableJob({ status: "error", createdAt: "2026-10-31T00:00:00.000Z" }, now)).toBe(true);
+    expect(helpers.isPrunableJob({ status: "error", createdAt: "2026-11-10T00:00:00.000Z" }, now)).toBe(false);
+  });
+
+  it("never prunes pending or processing jobs", () => {
+    expect(helpers.isPrunableJob({ status: "pending", createdAt: "2026-01-01T00:00:00.000Z" }, now)).toBe(false);
+    expect(helpers.isPrunableJob({ status: "processing", createdAt: "2026-01-01T00:00:00.000Z" }, now)).toBe(false);
+  });
+});
