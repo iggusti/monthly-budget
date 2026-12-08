@@ -1,6 +1,6 @@
 <script lang="ts">
   import { buildTrendSeries } from "#lib/trend";
-  import { formatCurrency, parseISODate, type MonthBudget } from "#lib/types";
+  import { formatCurrency, type MonthBudget } from "#lib/types";
   import { monthLabel } from "#lib/period";
   import { lang, t } from "#lib/i18n.svelte";
 
@@ -18,18 +18,16 @@
 
   function shortMonth(id: string): string {
     const [year, month] = id.split("-").map(Number);
-    const end = parseISODate(`${year}-${String((month % 12) + 1).padStart(2, "0")}-24`);
-    if (!end) return id;
+    const end = new Date(year, month || 1, 24);
     return end.toLocaleDateString(locale, { month: "short" });
   }
 
-  function compactIDR(value: number): string {
-    if (!value) return "Rp 0";
-    const compact = new Intl.NumberFormat(lang.value, {
+  function compactAmount(value: number): string {
+    if (!value) return "0";
+    return new Intl.NumberFormat(lang.value, {
       notation: "compact",
-      maximumFractionDigits: 1
+      maximumFractionDigits: value >= 1_000_000 ? 1 : 0
     }).format(value);
-    return `Rp ${compact}`;
   }
 </script>
 
@@ -63,12 +61,16 @@
           <div class="trend-bars">
             <div class="trend-bar-track">
               <div class="trend-bar income" style:height={`${incomeHeight}%`}>
-                <span class="trend-bar-val">{compactIDR(point.totalIncome)}</span>
+                <span class="trend-bar-val income">
+                  <span class="currency-prefix">Rp </span>{compactAmount(point.totalIncome)}
+                </span>
               </div>
             </div>
             <div class="trend-bar-track">
               <div class="trend-bar expense" style:height={`${expenseHeight}%`}>
-                <span class="trend-bar-val">{compactIDR(point.totalExpense)}</span>
+                <span class="trend-bar-val expense">
+                  <span class="currency-prefix">Rp </span>{compactAmount(point.totalExpense)}
+                </span>
                 <div class="trend-seg-stack">
                   {#if savingsShare > 0}
                     <div class="seg savings" style:height={`${savingsShare}%`}></div>
@@ -146,17 +148,18 @@
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
-    gap: 0.75rem;
-    padding-top: 1.2rem;
+    gap: 0.5rem;
+    padding-top: 1.35rem;
   }
   .trend-col {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 0.45rem;
+    min-width: 0;
     text-decoration: none;
     color: inherit;
-    padding: 0.25rem;
+    padding: 0.25rem 0.15rem;
     border-radius: var(--radius-sm);
     transition: background var(--dur-fast) var(--ease-out);
   }
@@ -167,14 +170,14 @@
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    gap: 0.28rem;
-    height: 118px;
+    gap: 1.15rem;
+    height: 122px;
     width: 100%;
     border-bottom: 1px solid var(--surface-border);
   }
   .trend-bar-track {
     height: 100%;
-    width: 18px;
+    width: 24px;
     display: flex;
     align-items: flex-end;
   }
@@ -189,7 +192,6 @@
     background: var(--accent-teal);
   }
   .trend-bar.expense {
-    overflow: hidden;
     display: flex;
     flex-direction: column;
   }
@@ -198,6 +200,8 @@
     height: 100%;
     display: flex;
     flex-direction: column;
+    border-radius: 5px 5px 0 0;
+    overflow: hidden;
   }
   .seg.fixed { background: var(--accent-blue); }
   .seg.salary { background: var(--accent-gold); }
@@ -205,22 +209,18 @@
 
   .trend-bar-val {
     position: absolute;
-    bottom: calc(100% + 0.15rem);
+    bottom: calc(100% + 0.18rem);
     left: 50%;
     transform: translateX(-50%);
-    font-size: 0.58rem;
+    font-size: 0.62rem;
     font-weight: 700;
-    color: var(--text-tertiary);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
-    opacity: 0;
-    transition: opacity var(--dur-fast) var(--ease-out);
     pointer-events: none;
   }
-  .trend-col:hover .trend-bar-val,
-  .trend-col:focus-visible .trend-bar-val {
-    opacity: 1;
-  }
+  .trend-bar-val.income { color: var(--accent-teal); }
+  .trend-bar-val.expense { color: var(--text-secondary); }
+
   .trend-label {
     font-size: 0.72rem;
     font-weight: 700;
@@ -228,9 +228,12 @@
   }
 
   @media (max-width: 640px) {
-    .trend-card { padding: 1rem 1.1rem; }
-    .trend-plot { gap: 0.35rem; }
-    .trend-bar-track { width: 13px; }
-    .trend-bars { height: 96px; gap: 0.2rem; }
+    .trend-card { padding: 1rem 0.9rem; }
+    .trend-plot { gap: 0.2rem; padding-top: 1.15rem; }
+    .trend-col { padding: 0.25rem 0.05rem; }
+    .trend-bars { height: 98px; gap: 0.65rem; }
+    .trend-bar-track { width: 14px; }
+    .trend-bar-val { font-size: 0.52rem; }
+    .currency-prefix { display: none; }
   }
 </style>
