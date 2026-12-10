@@ -532,10 +532,39 @@
     </div>
   </div>
 
-  {#if loading}
-    <BudgetSummaryCards loading={true} />
-    <BudgetCharts loading={true} />
+  <BudgetSummaryCards
+    {loading}
+    totalIncome={totals.totalIncome}
+    husbandIncome={budget.husbandIncome}
+    wifeIncome={budget.wifeIncome}
+    {showEqualSplitTransfer}
+    equalSplitTransfer={totals.equalSplitTransfer}
+    equalSplitAmount={totals.equalSplitAmount}
+    {transferDirection}
+    {totalExpense}
+    {husbandTotalExpense}
+    {wifeTotalExpense}
+    {dailyFromSavingsTotal}
+    husbandDailyFromSavingsTotal={totals.husbandDailyFromSavingsTotal}
+    wifeDailyFromSavingsTotal={totals.wifeDailyFromSavingsTotal}
+  />
 
+  <BudgetCharts
+    {loading}
+    {incomeBars}
+    {expenseBars}
+    totalIncome={totals.totalIncome}
+    husbandIncome={budget.husbandIncome}
+    wifeIncome={budget.wifeIncome}
+    {totalExpense}
+    totalFixedExpenses={totals.totalFixedExpenses}
+    balanceAfterFixed={totals.balanceAfterFixed}
+    {dailyFromSalaryTotal}
+    {dailyFromSavingsTotal}
+    {isNarrow}
+  />
+
+  {#if loading}
     <div class="sections" aria-hidden="true">
       {#each SKELETON_SECTIONS as sec}
         <div class="section-skeleton">
@@ -599,36 +628,6 @@
       {/each}
     </div>
   {:else}
-    <BudgetSummaryCards
-      totalIncome={totals.totalIncome}
-      husbandIncome={budget.husbandIncome}
-      wifeIncome={budget.wifeIncome}
-      {showEqualSplitTransfer}
-      equalSplitTransfer={totals.equalSplitTransfer}
-      equalSplitAmount={totals.equalSplitAmount}
-      {transferDirection}
-      {totalExpense}
-      {husbandTotalExpense}
-      {wifeTotalExpense}
-      {dailyFromSavingsTotal}
-      husbandDailyFromSavingsTotal={totals.husbandDailyFromSavingsTotal}
-      wifeDailyFromSavingsTotal={totals.wifeDailyFromSavingsTotal}
-    />
-
-    <BudgetCharts
-      {incomeBars}
-      {expenseBars}
-      totalIncome={totals.totalIncome}
-      husbandIncome={budget.husbandIncome}
-      wifeIncome={budget.wifeIncome}
-      {totalExpense}
-      totalFixedExpenses={totals.totalFixedExpenses}
-      balanceAfterFixed={totals.balanceAfterFixed}
-      {dailyFromSalaryTotal}
-      {dailyFromSavingsTotal}
-      {isNarrow}
-    />
-
     {#if isLocked}
       <div class="lock-notice" in:fade={motionFade(MOTION.base, 110)}>
         <div class="lock-notice-copy">

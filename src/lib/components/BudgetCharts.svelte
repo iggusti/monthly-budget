@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { fly } from "svelte/transition";
-  import { MOTION, motionFly } from "#lib/motion";
+  import { fade, fly } from "svelte/transition";
+  import { MOTION, motionFade, motionFly } from "#lib/motion";
   import { formatCurrency } from "#lib/types";
   import { splitEmphasis } from "#lib/emphasis";
   import { lang, t } from "#lib/i18n.svelte";
@@ -46,12 +46,43 @@
   }: Props = $props();
 
   let activeBars = $state<{ income: string | null; expense: string | null }>({ income: null, expense: null });
+  let mobileChart = $state<"expense" | "income">("expense");
+  let hasSwitchedTab = $state(false);
+
+  const SKELETON_CHARTS = [
+    {
+      kind: "income" as const,
+      h: [0.9, 0.58, 0.39],
+      labels: [
+        { desktop: 1, mobile: 1 },
+        { desktop: 1, mobile: 1 },
+        { desktop: 1, mobile: 1 }
+      ]
+    },
+    {
+      kind: "expense" as const,
+      h: [0.89, 0.7, 0.53, 0.37, 0.24],
+      labels: [
+        { desktop: 3, mobile: 4 },
+        { desktop: 2, mobile: 3 },
+        { desktop: 1, mobile: 1 },
+        { desktop: 1, mobile: 2 },
+        { desktop: 1, mobile: 2 }
+      ]
+    }
+  ];
 
   const incomeMax = $derived(Math.max(totalIncome, 1));
   const expenseMax = $derived(Math.max(...expenseBars.map((b) => b.total), 1));
 
   function toggleBar(chart: "income" | "expense", key: string): void {
     activeBars[chart] = activeBars[chart] === key ? null : key;
+  }
+
+  function selectMobileChart(tab: "expense" | "income"): void {
+    if (mobileChart === tab) return;
+    hasSwitchedTab = true;
+    mobileChart = tab;
   }
 
   function formatCompactIDR(value: number): string {
@@ -73,24 +104,28 @@
   }
 </script>
 
+<div class="chart-slot">
 {#if loading}
-  <div class="chart-section" aria-hidden="true">
+  <div class="chart-section" aria-hidden="true" out:fade={motionFade(MOTION.fast)}>
     <div class="chart-header">
-      <Skeleton width="200px" height="1.35rem" />
+      <Skeleton width="145px" height="1.44rem" />
+      <div class="chart-tabs-skel">
+        <Skeleton width="168px" height="1.8rem" radius="var(--radius-pill)" />
+      </div>
     </div>
     <div class="charts-grid">
-      {#each [{ bars: 3, h: [0.9, 0.58, 0.39], labelLines: 1 }, { bars: 5, h: [0.89, 0.7, 0.53, 0.37, 0.24], labelLines: 4 }] as chart}
-        <div class="bar-chart">
+      {#each SKELETON_CHARTS as chart}
+        <div class="bar-chart" class:mobile-hidden={chart.kind !== "expense"}>
           <div class="bar-chart-head">
-            <Skeleton width="55%" height="1.23rem" />
-            <Skeleton width="78px" height="1.42rem" />
+            <Skeleton width="52%" height="1.31rem" />
+            <Skeleton width="84px" height="1.52rem" />
           </div>
           <div class="bar-chart-plot">
             {#each chart.h as barHeight}
               <div class="bar-col">
                 <div class="bar-col-track">
                   <div class="bar-stack-skel" style:height={`${barHeight * 100}%`}>
-                    <Skeleton width="44px" height="0.88rem" style="position:absolute;bottom:calc(100% + 0.15rem);left:50%;transform:translateX(-50%);" />
+                    <Skeleton width="38px" height="var(--bar-val-skel-h, 0.88rem)" style="position:absolute;bottom:calc(100% + 0.15rem);left:50%;transform:translateX(-50%);max-width:100%;" />
                     <Skeleton width="100%" height="100%" radius="8px 8px 0 0" />
                   </div>
                 </div>
@@ -98,11 +133,11 @@
             {/each}
           </div>
           <div class="bar-chart-labels">
-            {#each Array(chart.bars) as _}
+            {#each chart.labels as labelSpec}
               <div class="bar-label-skeleton">
-                {#each Array(chart.labelLines) as _, lineIndex}
-                  <div class="bar-label-line" class:extra={chart.labelLines === 4 && lineIndex === 3}>
-                    <Skeleton width="90%" height="var(--bar-label-skeleton-line)" style="margin:0 auto;max-width:60px;" />
+                {#each Array(labelSpec.mobile) as _, lineIndex}
+                  <div class="bar-label-line" class:extra={lineIndex >= labelSpec.desktop}>
+                    <Skeleton width={lineIndex === labelSpec.mobile - 1 && labelSpec.mobile > 1 ? "64%" : "90%"} height="var(--bar-label-skeleton-line)" style="margin:0 auto;max-width:60px;" />
                   </div>
                 {/each}
               </div>
@@ -128,7 +163,7 @@
           <div class="chart-note-lines">
             {#each lineWidths as width, lineIndex}
               <div class="chart-note-line" class:extra={lineIndex > 0}>
-                <Skeleton width="{width}%" height="1.31rem" />
+                <Skeleton width="{width}%" height="var(--chart-note-skel-h, 1.31rem)" />
               </div>
             {/each}
           </div>
@@ -137,13 +172,38 @@
     </div>
   </div>
 {:else}
-  <div class="chart-section" in:fly={motionFly(10, MOTION.slow, 90)}>
+  <div class="chart-section" in:fly={motionFly(10, MOTION.slow, 70)}>
     <div class="chart-header">
       <span class="chart-title">{t("month.chartTitle")}</span>
+      <div class="chart-tabs" role="group" aria-label={t("month.chartTabsAria")}>
+        <span
+          class="chart-tab-indicator"
+          class:right={mobileChart === "expense"}
+          aria-hidden="true"
+        ></span>
+        <button
+          type="button"
+          class="chart-tab"
+          class:active={mobileChart === "income"}
+          aria-pressed={mobileChart === "income"}
+          onclick={() => selectMobileChart("income")}
+        >
+          {t("month.chartTabIncome")}
+        </button>
+        <button
+          type="button"
+          class="chart-tab"
+          class:active={mobileChart === "expense"}
+          aria-pressed={mobileChart === "expense"}
+          onclick={() => selectMobileChart("expense")}
+        >
+          {t("month.chartTabExpense")}
+        </button>
+      </div>
     </div>
 
     <div class="charts-grid">
-      <div class="bar-chart">
+      <div class="bar-chart" class:mobile-hidden={mobileChart !== "income"} class:tab-switched={hasSwitchedTab}>
         <div class="bar-chart-head">
           <span class="bar-chart-title">{t("month.chartIncomeTitle")}</span>
           <span class="bar-chart-total">{formatCurrency(totalIncome)}</span>
@@ -197,7 +257,7 @@
         </div>
       </div>
 
-      <div class="bar-chart">
+      <div class="bar-chart" class:mobile-hidden={mobileChart !== "expense"} class:tab-switched={hasSwitchedTab}>
         <div class="bar-chart-head">
           <span class="bar-chart-title">{t("month.chartExpenseTitle")}</span>
           <span class="bar-chart-total">{formatCurrency(totalExpense)}</span>
@@ -323,11 +383,53 @@
     </div>
   </div>
 {/if}
+</div>
 
 <style>
+  .chart-slot { display: grid; }
+  .chart-slot > * { grid-area: 1 / 1; min-width: 0; }
   .chart-section { min-width: 0; background: var(--surface); border: 1px solid var(--surface-border); border-radius: var(--radius-lg); padding: 1.25rem 1.5rem; box-shadow: var(--shadow-sm); }
-  .chart-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1.1rem; flex-wrap: wrap; }
+  .chart-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; margin-bottom: 1.1rem; flex-wrap: wrap; }
   .chart-title { font-size: 0.9rem; font-weight: 800; color: var(--text-primary); }
+  .chart-tabs, .chart-tabs-skel { display: none; }
+  .chart-tabs {
+    position: relative;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    padding: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-muted);
+    border: 1px solid var(--surface-border);
+  }
+  .chart-tab-indicator {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc((100% - 6px) / 2);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    pointer-events: none;
+    transition: transform var(--dur-base) var(--ease-spring);
+  }
+  .chart-tab-indicator.right { transform: translateX(100%); }
+  .chart-tab {
+    position: relative;
+    z-index: var(--z-raised);
+    padding: 0.24rem 0.7rem;
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-caption);
+    font-weight: 700;
+    white-space: nowrap;
+    text-align: center;
+    color: var(--text-tertiary);
+    background: transparent;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+  .chart-tab:hover { color: var(--text-secondary); }
+  .chart-tab:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
+  .chart-tab.active { color: var(--text-primary); }
   .charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; min-width: 0; }
 
   .bar-chart { display: flex; flex-direction: column; min-width: 0; --bar-start: 160ms; --bar-stagger: 80ms; }
@@ -397,6 +499,10 @@
     from { opacity: 0; }
     to { opacity: 1; }
   }
+  @keyframes chartPanelIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
 
   .bar-seg {
     width: 100%; position: relative;
@@ -450,13 +556,31 @@
     .charts-grid { grid-template-columns: 1fr; }
   }
   @media (max-width: 768px) {
-    .charts-grid { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
-    .chart-section { padding: 1rem 0.85rem; }
-    .bar-chart-plot { height: 180px; gap: 0.25rem; padding-left: 0; padding-right: 0; }
+    .charts-grid { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+    .chart-section {
+      padding: 0.95rem 0.9rem;
+      --chart-note-skel-h: 1.125rem;
+      --bar-val-skel-h: 0.8rem;
+    }
+    .chart-header { margin-bottom: 0.85rem; }
+    .chart-tabs { display: inline-grid; }
+    .chart-tabs-skel { display: block; }
+    .bar-chart.mobile-hidden { display: none; }
+    .bar-chart.tab-switched {
+      --bar-start: 40ms;
+      animation: chartPanelIn var(--dur-base) var(--ease-out) backwards;
+    }
+    .bar-chart-head { margin-bottom: 0.65rem; }
+    .bar-chart-plot { height: 165px; gap: 0.25rem; padding: 0.95rem 0 0; }
     .bar-chart-labels { gap: 0.25rem; padding-left: 0; padding-right: 0; }
     .bar-label-line.extra, .chart-note-line.extra { display: block; }
     .bar-col { max-width: none; }
     .bar-label { max-width: none; font-size: 0.66rem; }
     .bar-value { font-size: 0.52rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .bar-legend { margin-top: 0.65rem; }
+    .chart-note { margin-top: 0.95rem; padding: 0.7rem 0.85rem; font-size: 0.76rem; line-height: 1.48; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bar-chart.tab-switched { animation: none; }
   }
 </style>
