@@ -40,6 +40,20 @@ export function isMethodBase(value: string): value is MethodBase {
   return (CHANNEL_BASES as readonly string[]).includes(value);
 }
 
+const METHOD_BASE_ALIASES: Record<string, MethodBase> = {
+  qris: "qris",
+  transfer: "transfer",
+  cash: "cash",
+  "cash withdrawal": "cash",
+  "tarik tunai": "cash"
+};
+
+/** Resolve any localised or canonical base label back to its `MethodBase`, or `""`. */
+export function methodBaseFromLabel(label: string | undefined): MethodBase | "" {
+  const key = String(label ?? "").trim().toLowerCase();
+  return METHOD_BASE_ALIASES[key] ?? "";
+}
+
 /** Banks / e-wallets valid for a given method base. */
 export function channelsFor(base: string): readonly string[] {
   if (base === "cash") return METHOD_CHANNELS_BANK;

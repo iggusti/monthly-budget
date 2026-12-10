@@ -1,4 +1,4 @@
-import { parseMethod } from "./expense-methods";
+import { methodBaseFromLabel, parseMethod } from "./expense-methods";
 
 export type FilterPerson = "all" | "husband" | "wife";
 export type FilterKind = "all" | "fixed" | "salary" | "savings";
@@ -60,7 +60,11 @@ export function itemMatchesFilters(
   filters: SearchFilters
 ): boolean {
   const method = parseMethod(item.method);
-  if (filters.method !== "" && method.baseLabel !== filters.method) return false;
+  if (filters.method !== "") {
+    const filterBase = methodBaseFromLabel(filters.method);
+    const itemBase = methodBaseFromLabel(method.baseLabel);
+    if (filterBase ? itemBase !== filterBase : method.baseLabel !== filters.method) return false;
+  }
   if (filters.channel !== "" && method.channel !== filters.channel) return false;
   if (filters.from && (!item.date || item.date < filters.from)) return false;
   if (filters.to && (!item.date || item.date > filters.to)) return false;

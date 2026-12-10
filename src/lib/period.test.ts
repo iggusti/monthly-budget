@@ -231,6 +231,12 @@ describe("periodDateCeiling", () => {
   it("never goes before the period start", () => {
     expect(periodDateCeiling("2026-11", new Date(2026, 10, 10))).toBe("2026-11-25");
   });
+
+  it("honours a custom period range", () => {
+    const custom = { start: "2026-11-20", end: "2026-12-28" };
+    expect(periodDateCeiling("2026-11", new Date(2026, 10, 22), custom)).toBe("2026-11-22");
+    expect(periodDateCeiling("2026-11", new Date(2026, 11, 26), custom)).toBe("2026-12-26");
+  });
 });
 
 
@@ -252,6 +258,14 @@ describe("periodQuickDates", () => {
       "2026-11-29",
       "2026-11-28",
       "2026-11-27"
+    ]);
+  });
+
+  it("respects an overridden period start", () => {
+    const custom = { start: "2026-11-22", end: "2026-12-24" };
+    expect(periodQuickDates("2026-11", new Date(2026, 10, 23), 4, custom)).toEqual([
+      "2026-11-23",
+      "2026-11-22"
     ]);
   });
 });

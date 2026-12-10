@@ -58,6 +58,14 @@ describe("search filters", () => {
     expect(itemMatchesFilters(item, { ...EMPTY_FILTERS, to: "2026-11-09" })).toBe(false);
     expect(itemMatchesFilters(item, { ...EMPTY_FILTERS, to: "2026-11-10" })).toBe(true);
   });
+
+  it("matches cash withdrawal across English and Indonesian labels", () => {
+    const idItem = { method: "Tarik tunai · BRI", date: "2026-11-10" };
+    expect(itemMatchesFilters(idItem, { ...EMPTY_FILTERS, method: "cash" })).toBe(true);
+    expect(itemMatchesFilters(idItem, { ...EMPTY_FILTERS, method: "Cash withdrawal" })).toBe(true);
+    expect(itemMatchesFilters(idItem, { ...EMPTY_FILTERS, method: "Tarik tunai" })).toBe(true);
+    expect(itemMatchesFilters(idItem, { ...EMPTY_FILTERS, method: "qris" })).toBe(false);
+  });
 });
 
 describe("escapeRegExp", () => {

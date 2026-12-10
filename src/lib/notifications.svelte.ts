@@ -13,6 +13,7 @@
 import { onAuthStateChanged } from "firebase/auth";
 import { auth, DEVICES_COLLECTION, getFirestoreApi } from "./firebase";
 import { logActivity } from "./activity";
+import { network } from "./offline.svelte";
 
 export const PUSH_NOTIFICATIONS_ENABLED = true;
 
@@ -132,6 +133,30 @@ export async function disableNotifications(): Promise<void> {
     notify.message = "error";
   } finally {
     notify.busy = false;
+  }
+}
+
+/** Remove this browser's device entry and local flags on sign-out so no orphan uid stays registered. */
+export async function clearNotificationRegistration(uid: string | null): Promise<void> {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem(ENABLED_KEY);
+    localStorage.removeItem(RECIPIENT_KEY);
+  }
+  notify.status = "default";
+  notify.message = null;
+  if (!uid) return;
+  try {
+    const { db, doc, deleteDoc } = await getFirestoreApi();
+    const writePromise = deleteDoc(doc(db, DEVICES_COLLECTION, uid));
+    if (!network.online) {
+      void writePromise.catch((error) => {
+        console.error("Deferred device unregister failed:", error);
+      });
+      return;
+    }
+    await writePromise;
+  } catch (error) {
+    console.error("Failed to clear device registration on sign-out:", error);
   }
 }
 

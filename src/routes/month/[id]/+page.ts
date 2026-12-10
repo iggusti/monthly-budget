@@ -22,8 +22,7 @@ export async function load({ params }: { params: { id: string } }) {
   // Not signed in: send the visitor to the keyword gate rather than a 404.
   if (!isKeywordGranted()) redirect(307, "/login");
 
-  const missingPastPeriod = isPastPeriodId(id) && !(await budgetExists(id));
-  if (!PERIOD_ID.test(id) || isFuturePeriodId(id) || missingPastPeriod) {
+  if (!PERIOD_ID.test(id) || isFuturePeriodId(id) || (isPastPeriodId(id) && !(await budgetExists(id)))) {
     error(404, `No budget period for "${id}".`);
   }
 

@@ -59,8 +59,12 @@ export function dailyAllowance(remainingAmount: number, remainingDays: number): 
 }
 
 /** Latest selectable date: the period end, clamped to today while it is open. */
-export function periodDateCeiling(id: string, now: Date = new Date()): string {
-  const { start, end } = periodDateRange(id);
+export function periodDateCeiling(
+  id: string,
+  now: Date = new Date(),
+  range: { start: string; end: string } = periodDateRange(id)
+): string {
+  const { start, end } = range;
   const today = toISODate(now);
   if (end < today) return end;
   if (today < start) return start;
@@ -69,12 +73,17 @@ export function periodDateCeiling(id: string, now: Date = new Date()): string {
 
 /**
  * Quick-pick dates for an active period, newest first. Never reaches before
- * the period's 25th start: on the 25th only that day, on the 26th two, etc.,
+ * the period's start: on the start day only that day, next day two, etc.,
  * capped at four.
  */
-export function periodQuickDates(id: string, now: Date = new Date(), limit = 4): string[] {
-  const { start } = periodDateRange(id);
-  const ceiling = periodDateCeiling(id, now);
+export function periodQuickDates(
+  id: string,
+  now: Date = new Date(),
+  limit = 4,
+  range: { start: string; end: string } = periodDateRange(id)
+): string[] {
+  const { start } = range;
+  const ceiling = periodDateCeiling(id, now, range);
   const [year, month, day] = ceiling.split("-").map(Number);
   const dates: string[] = [];
   for (let offset = 0; offset < limit; offset += 1) {

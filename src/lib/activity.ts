@@ -8,6 +8,7 @@
  */
 
 import { auth, NOTIFICATIONS_COLLECTION, getFirestoreApi } from "./firebase";
+import { network } from "./offline.svelte";
 
 export type ActivityAction =
   | "budget.save"
@@ -36,7 +37,7 @@ export async function logActivity(input: {
         ? crypto.randomUUID()
         : Math.random().toString(36).slice(2);
     const id = `${input.monthId || "activity"}-${Date.now()}-${random}`;
-    await setDoc(doc(db, NOTIFICATIONS_COLLECTION, id), {
+    const writePromise = setDoc(doc(db, NOTIFICATIONS_COLLECTION, id), {
       kind: "activity",
       action: input.action,
       outcome: input.outcome,
@@ -48,6 +49,13 @@ export async function logActivity(input: {
       status: "pending",
       attempts: 0
     });
+    if (!network.online) {
+      void writePromise.catch((error) => {
+        console.error("Deferred offline activity log failed:", error);
+      });
+      return;
+    }
+    await writePromise;
   } catch (error) {
     console.error("Failed to queue activity notification:", error);
   }

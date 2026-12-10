@@ -104,6 +104,16 @@ describe("groupRecipients", () => {
     const legacy = [{ uid: "old", lang: "en", enabled: true, platform: "web" }];
     expect(groupRecipients(legacy, null)).toEqual([]);
   });
+
+  it("drops other browsers belonging to the same family member as the editor", () => {
+    const multi = [
+      ...devices,
+      { uid: "u1-laptop", recipient: "husband", lang: "en", enabled: true }
+    ];
+    expect(groupRecipients(multi, "u1")).toEqual([
+      { recipient: "wife", lang: "id", uids: ["u2"] }
+    ]);
+  });
 });
 
 describe("buildMessage", () => {
@@ -234,6 +244,7 @@ describe("plannedSends", () => {
     expect(sends).toHaveLength(1);
     expect(sends[0]).toMatchObject({ recipient: "husband", lang: "en" });
     expect(sends[0].message.text).toContain("🗑️ Month deleted");
+    expect(sends[0].message.reply_markup).toBeUndefined();
   });
 });
 

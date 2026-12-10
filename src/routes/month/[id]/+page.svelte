@@ -15,6 +15,7 @@
     computeTotals,
     createEmptyBudget,
     formatCurrency,
+    formatPeriod,
     totalExpenses,
     type MonthBudget,
     type ExpenseItem,
@@ -26,6 +27,7 @@
     canMarkWifeFixedPaid,
     currentPeriodId,
     dailyAllowance,
+    isFuturePeriodId,
     isPastPeriodId,
     isPeriodLocked,
     isUpcomingPeriod,
@@ -45,11 +47,12 @@
 
   const monthId = $derived(page.params.id ?? "");
 
-  /** Month pages outside the active period require confirmation before edits. */
-  const isActiveMonth = $derived(monthId === currentPeriodId());
-  const isUpcomingMonth = $derived(isUpcomingPeriod(monthId));
-  const confirmFixedChanges = $derived(!isActiveMonth && !isUpcomingMonth);
   let now = $state(new Date());
+
+  /** Month pages outside the active period require confirmation before edits. */
+  const isActiveMonth = $derived(monthId === currentPeriodId(now));
+  const isUpcomingMonth = $derived(isUpcomingPeriod(monthId, now));
+  const confirmFixedChanges = $derived(!isActiveMonth && !isUpcomingMonth);
 
   onMount(() => {
     const timer = setInterval(() => (now = new Date()), 60_000);
@@ -64,7 +67,7 @@
   const prevMonthId = $derived(currentIndex > 0 ? allMonthIds[currentIndex - 1] : null);
   const nextMonthId = $derived(currentIndex >= 0 && currentIndex < allMonthIds.length - 1 ? allMonthIds[currentIndex + 1] : null);
   const canGoPrevious = $derived(prevMonthId != null);
-  const canGoNext = $derived(nextMonthId != null && !isActiveMonth);
+  const canGoNext = $derived(nextMonthId != null && !isFuturePeriodId(nextMonthId, now));
 
   const locale = $derived(lang.value === "id" ? "id-ID" : "en-US");
   const navMonthLabel = $derived(monthId ? monthLabel(monthId, locale) : "");
@@ -165,7 +168,7 @@
     equalSplitCardKind(
       totals.equalSplitTransfer,
       budget.transferReceived ?? false,
-      isActiveMonth && isPeriodStartDay(budget.periodStart ?? `${monthId}-25`)
+      isActiveMonth && isPeriodStartDay(budget.periodStart ?? `${monthId}-25`, now)
     ) === "transfer"
   );
   const transferDirection = $derived(
@@ -281,15 +284,16 @@
   });
 
   async function runMutation(mutator: (latest: MonthBudget) => MonthBudget): Promise<boolean> {
-    const optimistic = mutator(budget);
-    budget = optimistic;
+    const previous = budget;
+    budget = mutator(previous);
     saving = true;
     try {
-      const committed = await mutateBudget(monthId, mutator, budget);
+      const committed = await mutateBudget(monthId, mutator, previous);
       budget = committed;
       savedAt = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
       return true;
     } catch (error) {
+      budget = previous;
       console.error("Save failed:", error);
       return false;
     } finally {
@@ -301,14 +305,15 @@
     return runMutation((latest) => ({ ...latest, [key]: value }));
   }
 
-  const isPastMonth = $derived(isPastPeriodId(monthId));
-  const isLocked = $derived(isPeriodLocked(monthId, budget.locked));
+  const isPastMonth = $derived(isPastPeriodId(monthId, now));
+  const isLocked = $derived(isPeriodLocked(monthId, budget.locked, now));
   const canLock = $derived(isPastMonth && budget.locked === false);
-  const canEditDaily = $derived(canEditDailyExpenses(monthId));
+  const canEditDaily = $derived(canEditDailyExpenses(monthId, now));
 
   const fallbackRange = $derived(periodDateRange(monthId || "2026-01"));
   const activePeriodStart = $derived(budget.periodStart ?? fallbackRange.start);
   const activePeriodEnd = $derived(budget.periodEnd ?? fallbackRange.end);
+  const displayPeriod = $derived(formatPeriod(activePeriodStart, activePeriodEnd, locale) || budget.period);
 
   const daysRemaining = $derived(
     isActiveMonth ? remainingPeriodDays(activePeriodEnd, now) : 0
@@ -420,6 +425,7 @@
     const prevHusbandFixed = [...(budget.husbandFixed ?? [])];
     const prevWifeFixed = [...(budget.wifeFixed ?? [])];
 
+    const movedItem = toField.includes("Daily") ? toDailyExpenses([item])[0] : item;
     const saved = await runMutation((latest) => {
       const latestSrc = (latest[fromField] as ExpenseItem[]) ?? [];
       const latestDst = (latest[toField] as ExpenseItem[]) ?? [];
@@ -427,7 +433,7 @@
       return {
         ...latest,
         [fromField]: latestSrc.filter((i) => i.id !== item.id),
-        [toField]: [...latestDst.filter((i) => i.id !== item.id), item]
+        [toField]: [...latestDst.filter((i) => i.id !== item.id), movedItem]
       } as MonthBudget;
     });
 
@@ -480,7 +486,7 @@
 {/snippet}
 
 <Seo
-  title={t("month.pageTitle", { title: budget.title })}
+  title={t("month.pageTitle", { title: navMonthLabel || budget.title })}
   description={t("seo.monthDescription")}
   path={`/month/${monthId}`}
 />
@@ -527,9 +533,9 @@
         </div>
       {:else}
         <div class="header-titleblock">
-          <h1 class="page-title">{budget.title}</h1>
+          <h1 class="page-title">{navMonthLabel || budget.title}</h1>
           <PeriodDatesEditor
-            periodLabel={budget.period}
+            periodLabel={displayPeriod}
             periodStart={activePeriodStart}
             periodEnd={activePeriodEnd}
             readOnly={isLocked}
@@ -705,7 +711,7 @@
           checkboxable
           collapsible
           allCheckedToast={t("toast.husbandFixedAllChecked")}
-          items={visibleItemsPerSection[2]?.items ?? budget.husbandFixed}
+          items={budget.husbandFixed}
           onChange={(items: ExpenseItem[]) => update("husbandFixed", items)}
           footerLabel={t("month.husbandFixedRemaining")}
           sectionKey="hf"
@@ -732,7 +738,7 @@
           checkboxesDisabled={wifeFixedChecksLocked}
           collapsible
           allCheckedToast={t("toast.wifeFixedAllChecked")}
-          items={visibleItemsPerSection[3]?.items ?? budget.wifeFixed}
+          items={budget.wifeFixed}
           onChange={(items: ExpenseItem[]) => update("wifeFixed", items)}
           footerLabel={t("month.wifeFixedRemaining")}
           sectionKey="wf"
@@ -752,12 +758,14 @@
           icon="wallet"
           tone="blue"
           collapsible
-          items={visibleItemsPerSection[4]?.items ?? budget.husbandDailyFromSalary}
+          items={budget.husbandDailyFromSalary}
           highlightedQuery={searchQuery}
           withMethod
           methodDefault={DAILY_METHOD_DEFAULTS.husbandDailyFromSalary}
           withDate
           periodId={monthId}
+          periodStart={activePeriodStart}
+          periodEnd={activePeriodEnd}
           onChange={(items: ExpenseItem[]) => update("husbandDailyFromSalary", toDailyExpenses(items))}
           footerLabel={t("month.subtotalSalary")}
           footerValue={totals.husbandDailyFromSalaryTotal}
@@ -797,12 +805,14 @@
           icon="savings"
           tone="blue"
           collapsible
-          items={visibleItemsPerSection[5]?.items ?? budget.husbandDailyFromSavings}
+          items={budget.husbandDailyFromSavings}
           highlightedQuery={searchQuery}
           withMethod
           methodDefault={DAILY_METHOD_DEFAULTS.husbandDailyFromSavings}
           withDate
           periodId={monthId}
+          periodStart={activePeriodStart}
+          periodEnd={activePeriodEnd}
           onChange={(items: ExpenseItem[]) => update("husbandDailyFromSavings", toDailyExpenses(items))}
           footerLabel={t("month.subtotalSavings")}
           footerValue={totals.husbandDailyFromSavingsTotal}
@@ -823,12 +833,14 @@
           icon="wallet"
           tone="rose"
           collapsible
-          items={visibleItemsPerSection[6]?.items ?? budget.wifeDailyFromSalary}
+          items={budget.wifeDailyFromSalary}
           highlightedQuery={searchQuery}
           withMethod
           methodDefault={DAILY_METHOD_DEFAULTS.wifeDailyFromSalary}
           withDate
           periodId={monthId}
+          periodStart={activePeriodStart}
+          periodEnd={activePeriodEnd}
           onChange={(items: ExpenseItem[]) => update("wifeDailyFromSalary", toDailyExpenses(items))}
           footerLabel={t("month.subtotalSalary")}
           footerValue={totals.wifeDailyFromSalaryTotal}
@@ -858,12 +870,14 @@
           icon="savings"
           tone="rose"
           collapsible
-          items={visibleItemsPerSection[7]?.items ?? budget.wifeDailyFromSavings}
+          items={budget.wifeDailyFromSavings}
           highlightedQuery={searchQuery}
           withMethod
           methodDefault={DAILY_METHOD_DEFAULTS.wifeDailyFromSavings}
           withDate
           periodId={monthId}
+          periodStart={activePeriodStart}
+          periodEnd={activePeriodEnd}
           onChange={(items: ExpenseItem[]) => update("wifeDailyFromSavings", toDailyExpenses(items))}
           footerLabel={t("month.subtotalSavings")}
           footerValue={totals.wifeDailyFromSavingsTotal}
@@ -914,7 +928,7 @@
     {navLoading}
     {isActiveMonth}
     {navMonthLabel}
-    periodLabel={budget.period}
+    periodLabel={displayPeriod}
     {canGoPrevious}
     {canGoNext}
     sections={visibleItemsPerSection.map((s) => ({ key: s.key, title: s.title }))}

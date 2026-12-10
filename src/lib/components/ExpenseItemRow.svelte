@@ -16,7 +16,7 @@
     dateFull?: string;
     highlightedQuery?: string;
     onPointerDown: (event: PointerEvent) => void;
-    onToggleCheck: () => void;
+    onToggleCheck: (event: Event) => void;
     onStartEdit: () => void;
     onAskRemove: () => void;
   }
@@ -68,7 +68,7 @@
           checked={item.checked}
           disabled={readOnly || checkboxesDisabled}
           aria-label={item.checked ? t("expense.markUnpaid") : t("expense.markPaid")}
-          onchange={onToggleCheck}
+          onchange={(e) => onToggleCheck(e)}
         />
         <span class="checkmark"></span>
       </label>

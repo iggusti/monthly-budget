@@ -209,7 +209,7 @@
           <button
             type="button"
             class="btn-move"
-            disabled={saving}
+            disabled={!canCommit || saving}
             onclick={target.onMove}
             title={t("expense.moveTo", { target: target.label })}
           >

@@ -478,6 +478,17 @@ function htmlForMany(lang, monthTitle, events, meta) {
   return `${head}\n${milestoneBlock}${lines.join("\n\n")}${more}\n\n${summary}\n\n${footer(lang, meta, timestamp)}`;
 }
 
+function formatActivityDetail(lang, rawDetail) {
+  if (!rawDetail) return "";
+  if (ACTIVITY_DETAILS[lang][rawDetail]) return ACTIVITY_DETAILS[lang][rawDetail];
+  const periodMatch = /^(\d+) period\(s\)$/.exec(rawDetail);
+  if (periodMatch) {
+    const count = Number(periodMatch[1]);
+    return lang === "id" ? `${count} periode` : `${count} ${count === 1 ? "period" : "periods"}`;
+  }
+  return rawDetail;
+}
+
 /** Compose a card for an audit action (auth, device toggle, or no-diff save). */
 function buildActivityContent(lang, activity, meta = {}) {
   const text = TEXT[lang];
@@ -486,7 +497,7 @@ function buildActivityContent(lang, activity, meta = {}) {
   const outcome = failed ? text.failed : text.success;
   const icon = failed ? "⚠️" : "✅";
   const rawDetail = activity.detail || "";
-  const detail = ACTIVITY_DETAILS[lang][rawDetail] || rawDetail;
+  const detail = formatActivityDetail(lang, rawDetail);
   const detailLabel = activity.action?.startsWith("budget.") ? text.period : text.detail;
   const stamp = [`${icon} ${outcome}`, activity.monthId].filter(Boolean).join(" · ");
 

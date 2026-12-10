@@ -15,6 +15,7 @@ function sampleBudget() {
     method: "QRIS",
     date: "2026-11-21"
   });
+  budget.locked = false;
   budget.lastEditBy = "someone-else";
   return budget;
 }
@@ -28,6 +29,7 @@ describe("backup", () => {
     expect(budgets[0].husbandIncome).toBe(10_000_000);
     expect(budgets[0].husbandFixed[0].name).toBe("Rent, house");
     expect(budgets[0].wifeDailyFromSalary[0].date).toBe("2026-11-21");
+    expect(budgets[0].locked).toBe(false);
     expect(budgets[0].lastEditBy).toBeUndefined();
     expect(budgets[0].updatedAt).toBeUndefined();
   });

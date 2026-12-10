@@ -103,7 +103,7 @@
     if (!root) return;
     const key = root.dataset.sectionKey;
     const target = key ? sectionRegistry.get(key) : undefined;
-    if (target && target.group === dragState.group && target.key !== dragState.fromKey) {
+    if (target && !target.readOnly && target.group === dragState.group && target.key !== dragState.fromKey) {
       root.classList.add("is-drop-target");
     }
   }
@@ -211,8 +211,10 @@
     channelsFor,
     isMethodBase,
     joinMethod,
+    methodBaseFromLabel,
     parseMethod
   } from "#lib/expense-methods";
+  import { matchesQuery } from "#lib/search";
   import BadgeIcon from "./BadgeIcon.svelte";
   import ExpenseEditor, { type DateOption, type MoveTarget } from "./ExpenseEditor.svelte";
   import ExpenseItemRow from "./ExpenseItemRow.svelte";
@@ -244,6 +246,10 @@
     withDate?: boolean;
     /** Period id (`YYYY-MM`) used to keep custom dates inside this cycle. */
     periodId?: string;
+    /** Optional overridden period start (`YYYY-MM-DD`). */
+    periodStart?: string;
+    /** Optional overridden period end (`YYYY-MM-DD`). */
+    periodEnd?: string;
     /** Overrides the checkbox footer's sub-line (e.g. while checks are locked). */
     footerSub?: string;
     /** Full explanation for `footerSub`, shown as a tooltip. */
@@ -314,6 +320,8 @@
     methodDefault,
     withDate = false,
     periodId,
+    periodStart,
+    periodEnd,
     footerSub,
     footerSubTitle,
     checkboxable = false,
@@ -374,13 +382,31 @@
     return formatFullDate(value);
   }
 
-  const periodRange = $derived(periodId ? periodDateRange(periodId) : null);
+  const periodRange = $derived(
+    periodStart && periodEnd
+      ? { start: periodStart, end: periodEnd }
+      : periodId
+        ? periodDateRange(periodId)
+        : null
+  );
   const today = $derived(todayISO());
   const dateFloor = $derived(periodRange?.start ?? toISODate(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() - 3)));
-  const dateCeiling = $derived(periodId ? periodDateCeiling(periodId) : today);
+  const dateCeiling = $derived(
+    periodRange && periodId
+      ? periodDateCeiling(periodId, new Date(), periodRange)
+      : periodId
+        ? periodDateCeiling(periodId)
+        : today
+  );
   const isPastPeriod = $derived(periodRange ? periodRange.end < today : false);
 
-  const quickDates = $derived(periodId ? periodQuickDates(periodId) : []);
+  const quickDates = $derived(
+    periodRange && periodId
+      ? periodQuickDates(periodId, new Date(), 4, periodRange)
+      : periodId
+        ? periodQuickDates(periodId)
+        : []
+  );
   const dateOptions = $derived.by<DateOption[]>(() =>
     quickDates.map((value, offset) => ({
       value,
@@ -468,7 +494,7 @@
   let saving = $state(false);
   let showAll = $state(false);
   let confirmDeleteId = $state<string | null>(null);
-  let pendingChange = $state<{ items: ExpenseItem[]; action: "add" | "edit" } | null>(null);
+  let pendingChange = $state<{ run: () => Promise<boolean> } | null>(null);
   let rootEl = $state<HTMLElement | null>(null);
 
   $effect(() => {
@@ -486,8 +512,17 @@
     confirmDeleteId = null;
   });
 
+  $effect(() => {
+    if (editingId !== null && !items.some((item) => item.id === editingId)) {
+      editingId = null;
+    }
+    if (confirmDeleteId !== null && !items.some((item) => item.id === confirmDeleteId)) {
+      confirmDeleteId = null;
+    }
+  });
+
   function onRowPointerDown(e: PointerEvent, item: ExpenseItem) {
-    if (readOnly) return;
+    if (readOnly || saving) return;
     if (!(e.target as HTMLElement).closest(".drag-handle")) return;
     if (!rootEl) return;
     const rowEl = e.currentTarget as HTMLElement;
@@ -510,11 +545,16 @@
     checkboxable ? [...items].sort((a, b) => Number(a.checked ?? false) - Number(b.checked ?? false)) : items
   );
 
+  const searchActive = $derived(highlightedQuery.trim() !== "");
+
   const allChecked = $derived(
-    highlightedQuery.trim() === "" && allExpensesChecked(items, checkboxable)
+    !searchActive && allExpensesChecked(items, checkboxable)
   );
 
   function computeVisible(): ExpenseItem[] {
+    if (searchActive) {
+      return orderedItems.filter((item) => matchesQuery(item.name, item.method, highlightedQuery));
+    }
     return visibleExpenseItems(orderedItems, {
       collapsible,
       showAll,
@@ -525,13 +565,14 @@
 
   const visibleItems = $derived(computeVisible());
   const hasMore = $derived(
-    showsViewMoreToggle({
-      collapsible,
-      showAll,
-      itemCount: items.length,
-      collapseLimit,
-      allChecked
-    })
+    !searchActive &&
+      showsViewMoreToggle({
+        collapsible,
+        showAll,
+        itemCount: items.length,
+        collapseLimit,
+        allChecked
+      })
   );
 
   let wasAllChecked = false;
@@ -564,7 +605,7 @@
     draft = { ...item };
     amountInput = formatAmountInput(item.amount);
     const { baseLabel, channel } = parseMethod(item.method);
-    methodBase = methodBaseOptions.find((option) => option.label === baseLabel)?.value ?? "";
+    methodBase = methodBaseFromLabel(baseLabel);
     methodChannel = channel;
     methodLegacy = methodBase ? "" : baseLabel;
     adding = false;
@@ -753,7 +794,8 @@
       : [...items, clean];
 
     if (confirmChanges) {
-      pendingChange = { items: nextItems, action: exists ? "edit" : "add" };
+      const action = exists ? "edit" : "add";
+      pendingChange = { run: () => applyChange(nextItems, action) };
       return;
     }
 
@@ -771,7 +813,7 @@
     const pending = pendingChange;
     pendingChange = null;
     saving = true;
-    const saved = await applyChange(pending.items, pending.action);
+    const saved = await pending.run();
     saving = false;
     if (saved) {
       adding = false;
@@ -789,18 +831,26 @@
     editingId = null;
   }
 
-  function editorMoveTargets(item: ExpenseItem): MoveTarget[] {
+  function editorMoveTargets(): MoveTarget[] {
     return moveTargets.map((target) => ({
       label: target.label,
       onMove: () => {
-        if (saving || readOnly) return;
+        if (saving || readOnly || !canCommit) return;
         const clean = buildCleanDraft();
         if (!clean) return;
+        const runMove = async () => {
+          const ok = await Promise.resolve(target.onMove(clean));
+          return ok !== false;
+        };
+        if (confirmChanges) {
+          pendingChange = { run: runMove };
+          return;
+        }
         saving = true;
-        void Promise.resolve(target.onMove(clean)).then(
+        void runMove().then(
           (ok) => {
             saving = false;
-            if (ok !== false) editingId = null;
+            if (ok) editingId = null;
           },
           () => {
             saving = false;
@@ -832,12 +882,22 @@
     confirmDeleteId = null;
   }
 
-  function toggleCheck(id: string) {
-    if (readOnly || checkboxesDisabled) return;
-    void applyChange(
-      items.map((item) => (item.id === id ? { ...item, checked: !item.checked } : item)),
-      "edit"
+  function toggleCheck(id: string, event: Event) {
+    const input = event.currentTarget as HTMLInputElement | null;
+    const current = items.find((item) => item.id === id);
+    if (readOnly || checkboxesDisabled) {
+      if (input && current) input.checked = Boolean(current.checked);
+      return;
+    }
+    const nextItems = items.map((item) =>
+      item.id === id ? { ...item, checked: !item.checked } : item
     );
+    if (confirmChanges) {
+      if (input && current) input.checked = Boolean(current.checked);
+      pendingChange = { run: () => applyChange(nextItems, "edit") };
+      return;
+    }
+    void applyChange(nextItems, "edit");
   }
 </script>
 
@@ -917,7 +977,7 @@
           dateFull={withDate && item.date ? formatFullDate(item.date) : ""}
           {highlightedQuery}
           onPointerDown={(e) => onRowPointerDown(e, item)}
-          onToggleCheck={() => toggleCheck(item.id)}
+          onToggleCheck={(e) => toggleCheck(item.id, e)}
           onStartEdit={() => startEdit(item)}
           onAskRemove={() => askRemove(item.id)}
         />
@@ -948,7 +1008,7 @@
               {dateFloor}
               {dateCeiling}
               {todayValue}
-              moveTargets={editorMoveTargets(item)}
+              moveTargets={editorMoveTargets()}
               {focusEditor}
               {onAmountInput}
               {onMethodBaseChange}

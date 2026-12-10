@@ -14,6 +14,7 @@
 import { signInAnonymously } from "firebase/auth";
 import { auth } from "./firebase";
 import { logActivity } from "./activity";
+import { clearNotificationRegistration } from "./notifications.svelte";
 
 const KEYWORD = "enza";
 
@@ -80,7 +81,8 @@ export async function logout(): Promise<void> {
   const uid = auth.currentUser?.uid ?? null;
   revokeKeyword();
   try {
-    // Log while the session is still alive: Firestore writes need auth.
+    // Clean up device registration and log while the session is still alive: Firestore writes need auth.
+    await clearNotificationRegistration(uid);
     await logActivity({ action: "auth.logout", outcome: "success", editorUid: uid, detail: "Signed out" });
     await auth.signOut();
   } catch (error) {

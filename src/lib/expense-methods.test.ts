@@ -7,6 +7,7 @@ import {
   channelsFor,
   isMethodBase,
   joinMethod,
+  methodBaseFromLabel,
   parseMethod
 } from "./expense-methods";
 
@@ -75,5 +76,15 @@ describe("joinMethod", () => {
   it("round-trips through parseMethod", () => {
     const stored = joinMethod("Tarik tunai", "Bank Jago");
     expect(parseMethod(stored)).toEqual({ baseLabel: "Tarik tunai", channel: "Bank Jago" });
+  });
+});
+
+describe("methodBaseFromLabel", () => {
+  it("maps English and Indonesian labels to canonical method bases", () => {
+    expect(methodBaseFromLabel("QRIS")).toBe("qris");
+    expect(methodBaseFromLabel("Transfer")).toBe("transfer");
+    expect(methodBaseFromLabel("Cash withdrawal")).toBe("cash");
+    expect(methodBaseFromLabel("Tarik tunai")).toBe("cash");
+    expect(methodBaseFromLabel("Auto Donate")).toBe("");
   });
 });

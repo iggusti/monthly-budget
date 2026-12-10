@@ -7,6 +7,7 @@
     subscribeAllBudgets,
     fetchBudget,
     saveBudget,
+    mutateBudget,
     deleteBudget
   } from "#lib/budget-store";
   import { parseBackup, summarizeRestore } from "#lib/backup";
@@ -64,12 +65,11 @@
   let exportingPdf = $state(false);
   let restorePreview = $state<RestorePreviewState | null>(null);
 
-  const methodOptions = $derived(
-    [t("expense.methodQris"), t("expense.methodTransfer"), t("expense.methodCash")].map((label) => ({
-      value: label,
-      label
-    }))
-  );
+  const methodOptions = $derived([
+    { value: "qris", label: t("expense.methodQris") },
+    { value: "transfer", label: t("expense.methodTransfer") },
+    { value: "cash", label: t("expense.methodCash") }
+  ]);
 
   function clearFilters(): void {
     filters = { ...EMPTY_FILTERS };
@@ -100,6 +100,7 @@
 
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
+    const timer = setInterval(() => (now = new Date()), 60_000);
     subscribeAllBudgets((next) => {
       if (disposed) return;
       budgets = next;
@@ -113,12 +114,14 @@
 
     return () => {
       disposed = true;
+      clearInterval(timer);
       unsubscribe?.();
     };
   });
 
-  const currentMonthId = $derived(currentPeriodId());
-  const orderedMonths = $derived(listedPeriodIds().reverse());
+  let now = $state(new Date());
+  const currentMonthId = $derived(currentPeriodId(now));
+  const orderedMonths = $derived(listedPeriodIds(now).reverse());
 
   let monthsGridEl = $state<HTMLDivElement | null>(null);
   let monthColumns = $state(3);
@@ -224,7 +227,7 @@
       ? equalSplitCardKind(
           currentTotals.equalSplitTransfer,
           currentBudget?.transferReceived ?? false,
-          isPeriodStartDay(currentBudget?.periodStart ?? `${currentMonthId}-25`)
+          isPeriodStartDay(currentBudget?.periodStart ?? `${currentMonthId}-25`, now)
         ) === "transfer"
       : false
   );
@@ -286,18 +289,27 @@
   }
 
   async function quickAddExpense(sectionKey: DailySectionKey, item: DailyExpense): Promise<boolean> {
+    if (currentBudget?.locked === true) {
+      toastError(t("toast.saveFailed"));
+      return false;
+    }
     try {
-      let budget = currentBudget;
-      if (!budget) {
+      let base = currentBudget;
+      if (!base) {
         const prev = await fetchBudget(previousMonthId(currentMonthId));
-        budget = createBudgetFromPrevious(currentMonthId, prev);
+        base = createBudgetFromPrevious(currentMonthId, prev);
       }
-      const next = {
-        ...budget,
-        [sectionKey]: [...budget[sectionKey], item]
-      } as MonthBudget;
-
-      await saveBudget(next);
+      const next = await mutateBudget(
+        currentMonthId,
+        (latest) => {
+          if (latest.locked === true) throw new Error("Period is locked");
+          return {
+            ...latest,
+            [sectionKey]: [...latest[sectionKey], item]
+          };
+        },
+        base
+      );
       budgets = usedIds.has(next.id)
         ? budgets.map((b) => (b.id === next.id ? next : b))
         : [...budgets, next].sort((a, b) => b.id.localeCompare(a.id));
@@ -416,8 +428,10 @@
       void (async () => {
         try {
           const snapshotIds = new Set(snapshot.map((b) => b.id));
-          for (const id of restoredIds) if (!snapshotIds.has(id)) await deleteBudget(id);
-          for (const budget of snapshot) await saveBudget(budget, { notify: false });
+          for (const id of restoredIds) if (!snapshotIds.has(id)) await deleteBudget(id, { notify: false });
+          for (const budget of snapshot) {
+            if (restoredIds.has(budget.id)) await saveBudget(budget, { notify: false });
+          }
           budgets = snapshot;
           toastSuccess(t("backup.restoredUndo"));
         } catch (error) {
@@ -689,8 +703,8 @@
           totals={budget ? computeTotals(budget) : null}
           exists={usedIds.has(id)}
           isCurrent={id === currentMonthId}
-          isPast={isPastPeriodId(id)}
-          isUpcoming={isUpcomingPeriod(id)}
+          isPast={isPastPeriodId(id, now)}
+          isUpcoming={isUpcomingPeriod(id, now)}
           {searchActive}
           {searchQuery}
           matches={searchActive ? searchResults.find((result) => result.id === id)?.items ?? [] : []}
@@ -764,7 +778,7 @@
   <div class="quick-add-fab skeleton-fab" aria-hidden="true">
     <Skeleton circle size={24} />
   </div>
-{:else}
+{:else if currentBudget?.locked !== true}
   <button
     class="quick-add-fab"
     type="button"
@@ -778,10 +792,12 @@
   </button>
 {/if}
 
-{#if quickAddOpen}
+{#if quickAddOpen && currentBudget?.locked !== true}
   <QuickAddDailyExpense
     month={monthLabel(currentMonthId, locale)}
     periodId={currentMonthId}
+    periodStart={currentBudget?.periodStart}
+    periodEnd={currentBudget?.periodEnd}
     onClose={() => (quickAddOpen = false)}
     onSave={quickAddExpense}
   />

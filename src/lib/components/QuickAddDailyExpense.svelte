@@ -35,12 +35,16 @@
     month: string;
     /** Period id (`YYYY-MM`) used to keep custom dates inside this cycle. */
     periodId?: string;
+    /** Optional overridden period start (`YYYY-MM-DD`). */
+    periodStart?: string;
+    /** Optional overridden period end (`YYYY-MM-DD`). */
+    periodEnd?: string;
     onClose: () => void;
     /** Returns false when the save failed (the sheet then stays open). */
     onSave: (sectionKey: DailySectionKey, item: DailyExpense) => Promise<boolean>;
   }
 
-  let { month, periodId, onClose, onSave }: Props = $props();
+  let { month, periodId, periodStart, periodEnd, onClose, onSave }: Props = $props();
 
   /**
    * The four daily buckets, in the same order as sections 5–8 of a month.
@@ -65,15 +69,32 @@
     { value: "cash", label: t("expense.methodCash") }
   ]);
 
-  const periodRange = $derived(periodId ? periodDateRange(periodId) : null);
+  const periodRange = $derived(
+    periodStart && periodEnd
+      ? { start: periodStart, end: periodEnd }
+      : periodId
+        ? periodDateRange(periodId)
+        : null
+  );
   const today = $derived(todayISO());
   const dateFloor = $derived(periodRange?.start ?? toISODate(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() - 3)));
-  const dateCeiling = $derived(periodId ? periodDateCeiling(periodId) : today);
+  const dateCeiling = $derived(
+    periodRange && periodId
+      ? periodDateCeiling(periodId, new Date(), periodRange)
+      : periodId
+        ? periodDateCeiling(periodId)
+        : today
+  );
   const isPastPeriod = $derived(periodRange ? periodRange.end < today : false);
 
-  /** Original chip labels, but the list stops at the period's 25th start. */
+  /** Original chip labels, but the list stops at the period's start. */
   const dateOptions = $derived(
-    (periodId ? periodQuickDates(periodId) : [todayISO()]).map((value, offset) => ({
+    (periodRange && periodId
+      ? periodQuickDates(periodId, new Date(), 4, periodRange)
+      : periodId
+        ? periodQuickDates(periodId)
+        : [todayISO()]
+    ).map((value, offset) => ({
       value,
       relative: offset === 0
         ? t("expense.dateToday")
@@ -114,7 +135,15 @@
   // Open with the same preset the month page uses for that section.
   let methodBase = $state(DAILY_METHOD_DEFAULTS[DEFAULT_SECTION].base);
   let methodChannel = $state(DAILY_METHOD_DEFAULTS[DEFAULT_SECTION].channel);
-  let date = $state(untrack(() => (periodId ? periodDateCeiling(periodId) : todayISO())));
+  let date = $state(
+    untrack(() =>
+      periodStart && periodEnd && periodId
+        ? periodDateCeiling(periodId, new Date(), { start: periodStart, end: periodEnd })
+        : periodId
+          ? periodDateCeiling(periodId)
+          : todayISO()
+    )
+  );
   let saving = $state(false);
 
   // Swipe-down dismissal for the bottom sheet. The gesture only owns the
@@ -127,6 +156,7 @@
   let snapTimer: ReturnType<typeof setTimeout> | undefined;
 
   function closeSheet(from = 0) {
+    if (saving) return;
     sheetOutFrom = from;
     dragging = false;
     snapping = false;
@@ -330,6 +360,7 @@
               class:rose={option.person === "wife"}
               class:active={sectionKey === option.key}
               type="button"
+              disabled={saving}
               aria-pressed={sectionKey === option.key}
               onclick={() => pickSection(option.key)}
             >
@@ -349,6 +380,7 @@
           use:focusName
           bind:value={name}
           placeholder={t("expense.namePlaceholder")}
+          disabled={saving}
         />
         {#if !hasName}
           <span class="editor-hint" transition:fade={motionFade(MOTION.fast)}>{t("expense.nameRequired")}</span>
@@ -363,6 +395,7 @@
           value={amountInput}
           oninput={onAmountInput}
           placeholder="0"
+          disabled={saving}
         />
         {#if !hasAmount}
           <span class="editor-hint" transition:fade={motionFade(MOTION.fast)}>{t("expense.amountRequired")}</span>
@@ -372,7 +405,7 @@
       <div class="field-row">
         <label class="field">
           <span class="field-label">{t("expense.method")}</span>
-          <select bind:value={methodBase} onchange={onMethodBaseChange}>
+          <select bind:value={methodBase} onchange={onMethodBaseChange} disabled={saving}>
             {#each methodBases as option (option.value)}
               <option value={option.value}>{option.label}</option>
             {/each}
@@ -380,7 +413,7 @@
         </label>
         <label class="field">
           <span class="field-label">{channelLabel}</span>
-          <select bind:value={methodChannel}>
+          <select bind:value={methodChannel} disabled={saving}>
             <option value="">{t("expense.methodChannelAny")}</option>
             {#each channelOptions as channel (channel)}
               <option value={channel}>{channel}</option>
@@ -398,6 +431,7 @@
             bind:value={date}
             min={dateFloor}
             max={dateCeiling}
+            disabled={saving}
           />
           <span class="date-preview field-hint">
             {#if date}
@@ -416,6 +450,7 @@
                 class="date-chip"
                 class:active={date === option.value}
                 type="button"
+                disabled={saving}
                 aria-pressed={date === option.value}
                 title={formatFullDate(option.value)}
                 onclick={() => (date = option.value)}
@@ -431,7 +466,8 @@
               type="date"
               bind:value={date}
               min={dateFloor}
-              max={dateOptions[0].value}
+              max={dateOptions[0]?.value ?? dateCeiling}
+              disabled={saving}
             />
           </label>
           <span class="date-preview field-hint">
@@ -445,8 +481,8 @@
       {/if}
 
       <div class="sheet-actions">
-        <button class="btn-cancel" type="button" onclick={onClose}>{t("expense.cancel")}</button>
-        <button class="btn-save" type="submit" disabled={!canCommit || saving}>{t("expense.add")}</button>
+        <button class="btn-cancel" type="button" disabled={saving} onclick={() => closeSheet()}>{t("expense.cancel")}</button>
+        <button class="btn-save" type="submit" disabled={!canCommit || saving}>{saving ? t("expense.saving") : t("expense.add")}</button>
       </div>
     </form>
   </div>

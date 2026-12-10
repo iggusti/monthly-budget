@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatCurrency, totalExpenses, type MonthBudget, type MonthTotals } from "#lib/types";
+  import { formatCurrency, formatPeriod, totalExpenses, type MonthBudget, type MonthTotals } from "#lib/types";
   import { highlightSegments } from "#lib/search";
   import { monthLabel } from "#lib/period";
   import { lang, t } from "#lib/i18n.svelte";
@@ -42,7 +42,9 @@
   }: Props = $props();
 
   const locale = $derived(lang.value === "id" ? "id-ID" : "en-US");
-  const periodText = $derived(budget?.period || "25th → 24th");
+  const periodText = $derived(
+    formatPeriod(budget?.periodStart, budget?.periodEnd, locale) || budget?.period || "25th → 24th"
+  );
 </script>
 
 {#if loading}

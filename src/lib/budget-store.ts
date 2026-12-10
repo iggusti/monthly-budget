@@ -343,8 +343,9 @@ export async function mutateBudget(
 }
 
 /** Permanently delete a budget, reporting the outcome to the family. */
-export async function deleteBudget(id: string): Promise<void> {
+export async function deleteBudget(id: string, options: SaveBudgetOptions = {}): Promise<void> {
   const uid = (await ensureAuthSession()) ?? auth.currentUser?.uid ?? null;
+  const shouldNotify = options.notify !== false;
   try {
     const { db, doc, getDoc, setDoc, deleteDoc } = await getFirestoreApi();
     const ref = doc(db, BUDGET_COLLECTION, id);
@@ -376,14 +377,16 @@ export async function deleteBudget(id: string): Promise<void> {
     await awaitWriteOrOfflineQueue(deleteDoc(ref));
     removeCachedMonthId(id);
 
-    await enqueueNotification({
-      monthId: id,
-      before,
-      after: null,
-      editorUid: uid,
-      action: "budget.delete",
-      detail: before?.title ? String(before.title) : id
-    });
+    if (shouldNotify) {
+      await enqueueNotification({
+        monthId: id,
+        before,
+        after: null,
+        editorUid: uid,
+        action: "budget.delete",
+        detail: before?.title ? String(before.title) : id
+      });
+    }
   } catch (error) {
     await logActivity({
       action: "budget.delete",

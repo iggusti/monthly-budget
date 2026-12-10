@@ -389,6 +389,22 @@ describe("clearer notification copy", () => {
     }, meta);
     expect(content.html).toContain("<b>Detail:</b> untuk istri");
   });
+
+  it("localises backup restore period counts", () => {
+    const idContent = buildActivityContent("id", {
+      action: "backup.restore",
+      outcome: "success",
+      detail: "3 period(s)"
+    }, meta);
+    expect(idContent.html).toContain("<b>Detail:</b> 3 periode");
+
+    const enContent = buildActivityContent("en", {
+      action: "backup.restore",
+      outcome: "success",
+      detail: "1 period(s)"
+    }, meta);
+    expect(enContent.html).toContain("<b>Detail:</b> 1 period");
+  });
 });
 
 describe("completedFixedSections", () => {

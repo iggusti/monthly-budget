@@ -129,6 +129,7 @@ export function parseBackup(text: string): { budgets: MonthBudget[]; skipped: nu
       if (typeof raw[key] === "string") clean[key] = raw[key];
     }
     if (typeof raw.transferReceived === "boolean") clean.transferReceived = raw.transferReceived;
+    if (typeof raw.locked === "boolean") clean.locked = raw.locked;
     for (const key of NUMBER_KEYS) {
       clean[key] = raw[key];
     }

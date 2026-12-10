@@ -76,10 +76,15 @@ function isPrunableJob(job, nowMs = Date.now(), sentRetentionDays = 14, errorRet
 function groupRecipients(devices, editorUid) {
   const groups = [];
   const seen = new Map();
+  const list = Array.isArray(devices) ? devices : [];
+  const actor = editorUid ? list.find((device) => device && device.uid === editorUid) : null;
+  const actorRecipient =
+    actor && (actor.recipient === "husband" || actor.recipient === "wife") ? actor.recipient : null;
 
-  for (const device of Array.isArray(devices) ? devices : []) {
+  for (const device of list) {
     if (!device || device.enabled === false || !device.uid) continue;
     if (editorUid && device.uid === editorUid) continue;
+    if (actorRecipient && device.recipient === actorRecipient) continue;
     if (device.recipient !== "husband" && device.recipient !== "wife") continue;
 
     const recipient = device.recipient;
@@ -217,7 +222,7 @@ function plannedSends({ before, after, monthId, editorUid, devices, env, job, de
       // A shared family chat must not receive one message per family member.
       if (sentChats.has(chatId)) continue;
       sentChats.add(chatId);
-      const message = buildMessage(env, group, content, monthId, chatId);
+      const message = buildMessage(env, group, content, after ? monthId : null, chatId);
       if (message) {
         messages.push({ message, recipient: group.recipient, lang: group.lang, chatId });
       }
