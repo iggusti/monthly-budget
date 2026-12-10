@@ -6,7 +6,7 @@
  * Kept CommonJS to match `changes.js` so the same code runs in Node and Vitest.
  */
 
-const { collectEvents, buildContent, buildActivityContent } = require("./changes");
+const { collectEvents, completedFixedSections, buildContent, buildActivityContent } = require("./changes");
 
 const DEFAULT_APP_URL = "https://monthly-budget-nia-ilham.web.app";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -181,13 +181,14 @@ function plannedSends({ before, after, monthId, editorUid, devices, env, job, de
     : before
       ? [{ type: "month-delete" }]
       : [];
+  const completedFixed = after ? completedFixedSections(before || undefined, after) : [];
 
   // Auth/device actions and Firebase failures are pure activity jobs. A
   // successful save with no tracked expense change stays silent on Telegram.
   if (job?.kind === "activity") {
     return activitySends({ activity: job, monthId, editorUid: editor, devices, env, deliveredChats });
   }
-  if (events.length === 0) return [];
+  if (events.length === 0 && completedFixed.length === 0) return [];
 
   let groups = groupRecipients(devices, editor);
   if (groups.length === 0) {
@@ -207,6 +208,7 @@ function plannedSends({ before, after, monthId, editorUid, devices, env, job, de
       recipient: group.recipient,
       editorUid: editor,
       devices,
+      completedFixed,
       outcome: job?.outcome || "success",
       createdAt: job?.createdAt || null
     });

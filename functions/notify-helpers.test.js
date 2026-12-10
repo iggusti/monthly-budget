@@ -395,3 +395,45 @@ describe("isPrunableJob", () => {
     expect(helpers.isPrunableJob({ status: "processing", createdAt: "2026-01-01T00:00:00.000Z" }, now)).toBe(false);
   });
 });
+
+describe("all-fixed-checked notifications", () => {
+  it("notifies husband on Telegram when all wife fixed items become checked", () => {
+    const before = budget({
+      wifeFixed: [{ ...expense("w1", "Internet", 300000), checked: true }, { ...expense("w2", "Koperasi", 200000), checked: false }]
+    });
+    const after = budget({
+      wifeFixed: [{ ...expense("w1", "Internet", 300000), checked: true }, { ...expense("w2", "Koperasi", 200000), checked: true }]
+    });
+    const sends = plannedSends({
+      before,
+      after,
+      monthId: "2026-11",
+      editorUid: "u2",
+      devices,
+      env
+    });
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({ recipient: "husband", lang: "en", chatId: "111" });
+    expect(sends[0].message.text).toContain("🎉 <b>All wife fixed expenses checked</b> (2 items · Rp 500.000)");
+  });
+
+  it("notifies wife on Telegram when all husband fixed items become checked", () => {
+    const before = budget({
+      husbandFixed: [{ ...expense("h1", "Listrik", 150000), checked: false }]
+    });
+    const after = budget({
+      husbandFixed: [{ ...expense("h1", "Listrik", 150000), checked: true }]
+    });
+    const sends = plannedSends({
+      before,
+      after,
+      monthId: "2026-11",
+      editorUid: "u1",
+      devices,
+      env
+    });
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({ recipient: "wife", lang: "id", chatId: "222" });
+    expect(sends[0].message.text).toContain("🎉 <b>Semua pengeluaran tetap suami tercentang</b> (1 item · Rp 150.000)");
+  });
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   allExpensesChecked,
+  justCheckedAll,
   showsViewMoreToggle,
   visibleExpenseItems
 } from "./expense-list";
@@ -18,6 +19,15 @@ describe("allExpensesChecked", () => {
     expect(allExpensesChecked([item("a", true), item("b")], true)).toBe(false);
     expect(allExpensesChecked([], true)).toBe(false);
     expect(allExpensesChecked([item("a", true)], false)).toBe(false);
+  });
+});
+
+describe("justCheckedAll", () => {
+  it("is true only when a checkboxable list transitions to all checked", () => {
+    expect(justCheckedAll([item("a", true), item("b", false)], [item("a", true), item("b", true)], true)).toBe(true);
+    expect(justCheckedAll([item("a", true), item("b", true)], [item("a", true), item("b", true)], true)).toBe(false);
+    expect(justCheckedAll([item("a", false)], [], true)).toBe(false);
+    expect(justCheckedAll([item("a", false)], [item("a", true)], false)).toBe(false);
   });
 });
 

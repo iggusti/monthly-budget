@@ -19,6 +19,7 @@ const NOTIFICATION_DATE_OPTIONS = {
 
 /** Single source of truth, shared with `src/lib/types.ts`. */
 const SECTIONS = expenseSections;
+const FIXED_SECTION_KEYS = ["husbandFixed", "wifeFixed"];
 
 const TEXT = {
   id: {
@@ -52,6 +53,9 @@ const TEXT = {
     more: "perubahan lainnya",
     changed: "Diubah",
     period: "Periode",
+    total: "Total",
+    fixedCompleteHusband: "Semua pengeluaran tetap suami tercentang",
+    fixedCompleteWife: "Semua pengeluaran tetap istri tercentang",
     monthDeletedBody: "Seluruh data anggaran untuk bulan ini telah dihapus.",
     footer: "Dikirim otomatis oleh Monthly Budget"
   },
@@ -86,6 +90,9 @@ const TEXT = {
     more: "more changes",
     changed: "Changed",
     period: "Period",
+    total: "Total",
+    fixedCompleteHusband: "All husband fixed expenses checked",
+    fixedCompleteWife: "All wife fixed expenses checked",
     monthDeletedBody: "All budget data for this month has been deleted.",
     footer: "Sent automatically by Monthly Budget"
   }
@@ -210,6 +217,72 @@ function isDailySection(key) {
   return String(key ?? "").includes("Daily");
 }
 
+function allFixedChecked(items) {
+  return Array.isArray(items) && items.length > 0 && items.every((item) => Boolean(item && item.checked));
+}
+
+/**
+ * Fixed sections that transitioned from having unpaid (or zero) entries
+ * to having every entry checked.
+ */
+function completedFixedSections(before, after) {
+  if (!after || typeof after !== "object") return [];
+  const completed = [];
+  for (const key of FIXED_SECTION_KEYS) {
+    const nextItems = Array.isArray(after[key]) ? after[key] : [];
+    if (!allFixedChecked(before?.[key]) && allFixedChecked(nextItems)) {
+      const section = SECTIONS.find((entry) => entry.key === key);
+      const total = nextItems.reduce((sum, item) => sum + (Number(item?.amount) || 0), 0);
+      completed.push({ key, section, count: nextItems.length, total });
+    }
+  }
+  return completed;
+}
+
+function fixedCompleteLabel(lang, key) {
+  const text = TEXT[lang];
+  return key === "wifeFixed" ? text.fixedCompleteWife : text.fixedCompleteHusband;
+}
+
+function fixedCompleteSummary(lang, entry) {
+  const count = Number(entry?.count || 0);
+  const unit = lang === "en" && count !== 1 ? "items" : "item";
+  return `${count} ${unit} · ${formatRupiah(entry?.total || 0)}`;
+}
+
+function fixedCompleteCallouts(lang, completedFixed) {
+  return (Array.isArray(completedFixed) ? completedFixed : []).map(
+    (entry) => `🎉 <b>${escapeHtml(fixedCompleteLabel(lang, entry.key))}</b> (${escapeHtml(fixedCompleteSummary(lang, entry))})`
+  );
+}
+
+function fixedEditChanges(lang, event) {
+  const text = TEXT[lang];
+  const item = event.item || {};
+  const previous = event.previous || {};
+  const amount = formatRupiah(item.amount);
+  const name = item.name || "—";
+  const daily = isDailySection(event.section?.key);
+  const changes = [];
+  if (String(previous.name ?? "") !== String(item.name ?? "")) {
+    changes.push(changeRow(text.name, previous.name || "—", name));
+  }
+  if (Number(previous.amount ?? 0) !== Number(item.amount ?? 0)) {
+    changes.push(changeRow(text.amount, formatRupiah(previous.amount), amount));
+  }
+  if (String(previous.method ?? "") !== String(item.method ?? "")) {
+    changes.push(changeRow(text.method, previous.method || "—", item.method || "—"));
+  }
+  if (String(previous.date ?? "") !== String(item.date ?? "")) {
+    changes.push(changeRow(text.date, formatDate(previous.date), formatDate(item.date)));
+  }
+  if (!daily && Boolean(previous.checked) !== Boolean(item.checked)) {
+    changes.push(changeRow(text.status, previous.checked ? text.paid : text.unpaid, item.checked ? text.paid : text.unpaid));
+  }
+  if (!changes.length) changes.push(row(text.category, sectionLabel(lang, event.section)));
+  return changes;
+}
+
 /** Compare every editable field; status only matters for fixed expenses. */
 function sameItem(a, b, includeStatus = true) {
   return (
@@ -332,29 +405,16 @@ function htmlForSingle(lang, monthTitle, event, meta) {
     ...(daily ? [] : [row(text.status, item.checked ? text.paid : text.unpaid)])
   ];
 
+  const completedFixed = Array.isArray(meta.completedFixed) ? meta.completedFixed : [];
+  const callouts = fixedCompleteCallouts(lang, completedFixed);
+  const milestoneBlock = callouts.length ? `\n${callouts.join("\n")}\n` : "";
+
   if (event.type === "edit") {
-    const previous = event.previous || {};
-    const changes = [];
-    if (String(previous.name ?? "") !== String(item.name ?? "")) {
-      changes.push(changeRow(text.name, previous.name || "—", name));
-    }
-    if (Number(previous.amount ?? 0) !== Number(item.amount ?? 0)) {
-      changes.push(changeRow(text.amount, formatRupiah(previous.amount), amount));
-    }
-    if (String(previous.method ?? "") !== String(item.method ?? "")) {
-      changes.push(changeRow(text.method, previous.method || "—", item.method || "—"));
-    }
-    if (String(previous.date ?? "") !== String(item.date ?? "")) {
-      changes.push(changeRow(text.date, formatDate(previous.date), formatDate(item.date)));
-    }
-    if (!daily && Boolean(previous.checked) !== Boolean(item.checked)) {
-      changes.push(changeRow(text.status, previous.checked ? text.paid : text.unpaid, item.checked ? text.paid : text.unpaid));
-    }
-    if (!changes.length) changes.push(row(text.category, sectionLabel(lang, event.section)));
-    return `${head}\n<b>${escapeHtml(name)}</b>\n<b>${amount}</b>\n\n${changes.join("\n")}\n\n${footer(lang, meta, timestamp)}`;
+    const changes = fixedEditChanges(lang, event);
+    return `${head}${milestoneBlock}\n<b>${escapeHtml(name)}</b>\n<b>${amount}</b>\n\n${changes.join("\n")}\n\n${footer(lang, meta, timestamp)}`;
   }
 
-  return `${head}\n<b>${escapeHtml(name)}</b>\n<b>${amount}</b>\n\n${details.join("\n")}\n\n${footer(lang, meta, timestamp)}`;
+  return `${head}${milestoneBlock}\n<b>${escapeHtml(name)}</b>\n<b>${amount}</b>\n\n${details.join("\n")}\n\n${footer(lang, meta, timestamp)}`;
 }
 
 function htmlForMany(lang, monthTitle, events, meta) {
@@ -412,7 +472,10 @@ function htmlForMany(lang, monthTitle, events, meta) {
     `${escapeHtml(text.net)}: ${delta >= 0 ? "+" : "−"}${formatRupiah(Math.abs(delta))}`
   ].join("\n");
 
-  return `${head}\n${lines.join("\n\n")}${more}\n\n${summary}\n\n${footer(lang, meta, timestamp)}`;
+  const callouts = fixedCompleteCallouts(lang, meta.completedFixed);
+  const milestoneBlock = callouts.length ? `${callouts.join("\n")}\n\n` : "";
+
+  return `${head}\n${milestoneBlock}${lines.join("\n\n")}${more}\n\n${summary}\n\n${footer(lang, meta, timestamp)}`;
 }
 
 /** Compose a card for an audit action (auth, device toggle, or no-diff save). */
@@ -472,9 +535,13 @@ function buildContent(lang, monthTitle, events, meta = {}) {
     if (event.type === "edit") {
       const previous = formatRupiah(event.previous?.amount);
       const detail = previous !== amount ? `${text.was} ${previous}` : sectionLabel(lang, event.section);
+      const completed = Array.isArray(meta.completedFixed) ? meta.completedFixed : [];
+      const milestoneBody = completed.length
+        ? `\n${completed.map((entry) => `🎉 ${fixedCompleteLabel(lang, entry.key)}`).join("\n")}`
+        : "";
       return {
         title: text.edit,
-        body: `${item.name || "—"} · ${amount}\n${detail}`,
+        body: `${item.name || "—"} · ${amount}\n${detail}${milestoneBody}`,
         html: htmlForSingle(lang, monthTitle, event, meta)
       };
     }
@@ -510,6 +577,7 @@ module.exports = {
   TEXT,
   formatRupiah,
   collectEvents,
+  completedFixedSections,
   buildContent,
   buildActivityContent
 };

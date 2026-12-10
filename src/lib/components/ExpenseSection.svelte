@@ -203,6 +203,7 @@
   import { t, lang } from "#lib/i18n.svelte";
   import {
     allExpensesChecked,
+    justCheckedAll,
     showsViewMoreToggle,
     visibleExpenseItems
   } from "#lib/expense-list";
@@ -297,6 +298,8 @@
     noRowShift?: boolean;
     /** When true, the section is view-only: no add, edit, delete, check or drag. */
     readOnly?: boolean;
+    /** Optional toast shown when an update checks every item in the section. */
+    allCheckedToast?: string;
   }
 
   let {
@@ -331,7 +334,8 @@
     highlightedQuery = "",
     confirmChanges = false,
     noRowShift = false,
-    readOnly = false
+    readOnly = false,
+    allCheckedToast
   }: Props = $props();
 
   const nameText = $derived(nameLabel ?? t("expense.nameLabel"));
@@ -664,6 +668,10 @@
     undo?: UndoDelete
   ): Promise<boolean> {
     if (readOnly) return false;
+    const completedAll =
+      Boolean(allCheckedToast) &&
+      highlightedQuery.trim() === "" &&
+      justCheckedAll(items, nextItems, checkboxable);
     let result: unknown;
     try {
       result = onChange(nextItems);
@@ -672,13 +680,14 @@
       toastError(t("toast.saveFailed"));
       return false;
     }
-    return reportChange(result, action, undo);
+    return reportChange(result, action, undo, completedAll);
   }
 
   async function reportChange(
     result: unknown,
     action: "add" | "edit" | "delete",
-    undo?: UndoDelete
+    undo?: UndoDelete,
+    completedAll = false
   ): Promise<boolean> {
     try {
       const saved = await result;
@@ -699,9 +708,10 @@
             }
           );
         });
+        if (completedAll && allCheckedToast) toastSuccess(allCheckedToast);
         return true;
       }
-      toastSuccess(t(TOAST_KEY[action]));
+      toastSuccess(completedAll && allCheckedToast ? allCheckedToast : t(TOAST_KEY[action]));
       return true;
     } catch (error) {
       console.error("Failed to update expenses:", error);

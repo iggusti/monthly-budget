@@ -16,6 +16,18 @@ export function allExpensesChecked(items: ExpenseItem[], checkboxable: boolean):
 }
 
 /**
+ * True when an update just transitioned a checkboxable section from having
+ * unpaid (or zero) items to having every item checked.
+ */
+export function justCheckedAll(
+  before: ExpenseItem[],
+  after: ExpenseItem[],
+  checkboxable: boolean
+): boolean {
+  return !allExpensesChecked(before, checkboxable) && allExpensesChecked(after, checkboxable);
+}
+
+/**
  * Items to render in a collapsible section.
  *
  * - expanded (`showAll`) → every item;

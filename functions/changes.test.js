@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 import expenseSections from "../shared/expense-sections.json";
 import changes from "./changes.js";
 
-const { SECTIONS, buildActivityContent, buildContent, collectEvents, formatRupiah } = changes;
+const {
+  SECTIONS,
+  buildActivityContent,
+  buildContent,
+  collectEvents,
+  completedFixedSections,
+  formatRupiah
+} = changes;
 
 describe("shared expense sections", () => {
   it("uses the same six keys as the app's timestamp stamper", () => {
@@ -381,5 +388,78 @@ describe("clearer notification copy", () => {
       detail: "wife"
     }, meta);
     expect(content.html).toContain("<b>Detail:</b> untuk istri");
+  });
+});
+
+describe("completedFixedSections", () => {
+  it("detects when all husband or wife fixed items become checked", () => {
+    const before = doc({
+      husbandFixed: [{ ...expense("a", "Listrik", 150000), checked: true }, { ...expense("b", "Air", 50000), checked: false }],
+      wifeFixed: [{ ...expense("w", "Koperasi", 350000), checked: false }]
+    });
+    const after = doc({
+      husbandFixed: [{ ...expense("a", "Listrik", 150000), checked: true }, { ...expense("b", "Air", 50000), checked: true }],
+      wifeFixed: [{ ...expense("w", "Koperasi", 350000), checked: true }]
+    });
+    expect(completedFixedSections(before, after)).toEqual([
+      {
+        key: "husbandFixed",
+        section: SECTIONS.find((s) => s.key === "husbandFixed"),
+        count: 2,
+        total: 200000
+      },
+      {
+        key: "wifeFixed",
+        section: SECTIONS.find((s) => s.key === "wifeFixed"),
+        count: 1,
+        total: 350000
+      }
+    ]);
+  });
+
+  it("ignores already-completed, empty, or daily sections", () => {
+    const already = doc({
+      husbandFixed: [{ ...expense("a", "Listrik", 150000), checked: true }],
+      wifeFixed: [],
+      husbandDailyFromSalary: [{ ...expense("d", "Kopi", 20000), checked: false }]
+    });
+    const next = doc({
+      husbandFixed: [{ ...expense("a", "Listrik", 150000), checked: true }],
+      wifeFixed: [],
+      husbandDailyFromSalary: [{ ...expense("d", "Kopi", 20000), checked: true }]
+    });
+    expect(completedFixedSections(already, next)).toEqual([]);
+  });
+
+  it("celebrates checking the last fixed item in single and batch cards", () => {
+    const meta = {
+      recipient: "husband",
+      editorUid: "u2",
+      devices: [{ uid: "u2", recipient: "wife", lang: "id", enabled: true }]
+    };
+    const before = doc({
+      wifeFixed: [{ ...expense("w1", "Internet", 300000), checked: true }, { ...expense("w2", "Koperasi", 200000), checked: false }]
+    });
+    const after = doc({
+      wifeFixed: [{ ...expense("w1", "Internet", 300000), checked: true }, { ...expense("w2", "Koperasi", 200000), checked: true }]
+    });
+    const single = buildContent("id", "November 2026", collectEvents(before, after), {
+      ...meta,
+      completedFixed: completedFixedSections(before, after)
+    });
+    expect(single.title).toBe("Pengeluaran diubah");
+    expect(single.body).toContain("🎉 Semua pengeluaran tetap istri tercentang");
+    expect(single.html).toContain("🎉 <b>Semua pengeluaran tetap istri tercentang</b> (2 item · Rp 500.000)");
+
+    const multiAfter = doc({
+      husbandFixed: [{ ...expense("h1", "Listrik", 150000), checked: true }],
+      wifeFixed: [{ ...expense("w1", "Internet", 300000), checked: true }, { ...expense("w2", "Koperasi", 200000), checked: true }]
+    });
+    const multi = buildContent("en", "November 2026", collectEvents(before, multiAfter), {
+      ...meta,
+      completedFixed: completedFixedSections(before, multiAfter)
+    });
+    expect(multi.html).toContain("🎉 <b>All husband fixed expenses checked</b> (1 item · Rp 150.000)");
+    expect(multi.html).toContain("🎉 <b>All wife fixed expenses checked</b> (2 items · Rp 500.000)");
   });
 });

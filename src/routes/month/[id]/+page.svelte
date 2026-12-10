@@ -34,6 +34,7 @@
     remainingPeriodDays
   } from "#lib/period";
   import { matchesQuery } from "#lib/search";
+  import { justCheckedAll } from "#lib/expense-list";
   import { equalSplitCardKind, isPeriodStartDay } from "#lib/equal-split";
   import { DAILY_METHOD_DEFAULTS } from "#lib/expense-methods";
   import { t, lang } from "#lib/i18n.svelte";
@@ -416,6 +417,9 @@
     const src = (budget[fromField] as ExpenseItem[]) ?? [];
     if (!src.some((i) => i.id === item.id)) return false;
 
+    const prevHusbandFixed = [...(budget.husbandFixed ?? [])];
+    const prevWifeFixed = [...(budget.wifeFixed ?? [])];
+
     const saved = await runMutation((latest) => {
       const latestSrc = (latest[fromField] as ExpenseItem[]) ?? [];
       const latestDst = (latest[toField] as ExpenseItem[]) ?? [];
@@ -427,8 +431,17 @@
       } as MonthBudget;
     });
 
-    if (saved) toastSuccess(movedMessage(toField));
-    else toastError(t("toast.saveFailed"));
+    if (saved) {
+      toastSuccess(movedMessage(toField));
+      if (justCheckedAll(prevHusbandFixed, budget.husbandFixed ?? [], true)) {
+        toastSuccess(t("toast.husbandFixedAllChecked"));
+      }
+      if (justCheckedAll(prevWifeFixed, budget.wifeFixed ?? [], true)) {
+        toastSuccess(t("toast.wifeFixedAllChecked"));
+      }
+    } else {
+      toastError(t("toast.saveFailed"));
+    }
     return saved;
   }
 
@@ -691,6 +704,7 @@
           tone="blue"
           checkboxable
           collapsible
+          allCheckedToast={t("toast.husbandFixedAllChecked")}
           items={visibleItemsPerSection[2]?.items ?? budget.husbandFixed}
           onChange={(items: ExpenseItem[]) => update("husbandFixed", items)}
           footerLabel={t("month.husbandFixedRemaining")}
@@ -717,6 +731,7 @@
           checkboxable
           checkboxesDisabled={wifeFixedChecksLocked}
           collapsible
+          allCheckedToast={t("toast.wifeFixedAllChecked")}
           items={visibleItemsPerSection[3]?.items ?? budget.wifeFixed}
           onChange={(items: ExpenseItem[]) => update("wifeFixed", items)}
           footerLabel={t("month.wifeFixedRemaining")}
