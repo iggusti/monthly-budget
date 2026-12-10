@@ -4,6 +4,7 @@
   import { formatCurrency } from "#lib/types";
   import { splitEmphasis } from "#lib/emphasis";
   import { lang, t } from "#lib/i18n.svelte";
+  import BadgeIcon from "#lib/components/BadgeIcon.svelte";
   import Skeleton from "#lib/components/Skeleton.svelte";
 
   interface ChartBar {
@@ -108,9 +109,9 @@
 {#if loading}
   <div class="chart-section" aria-hidden="true" out:fade={motionFade(MOTION.fast)}>
     <div class="chart-header">
-      <Skeleton width="145px" height="1.44rem" />
+      <Skeleton width="180px" height="1.35rem" />
       <div class="chart-tabs-skel">
-        <Skeleton width="168px" height="1.8rem" radius="var(--radius-pill)" />
+        <Skeleton width="70px" height="2.125rem" radius="var(--radius-pill)" />
       </div>
     </div>
     <div class="charts-grid">
@@ -186,18 +187,22 @@
           class="chart-tab"
           class:active={mobileChart === "income"}
           aria-pressed={mobileChart === "income"}
+          aria-label={t("month.chartTabIncome")}
+          title={t("month.chartTabIncome")}
           onclick={() => selectMobileChart("income")}
         >
-          {t("month.chartTabIncome")}
+          <BadgeIcon name="income" />
         </button>
         <button
           type="button"
           class="chart-tab"
           class:active={mobileChart === "expense"}
           aria-pressed={mobileChart === "expense"}
+          aria-label={t("month.chartTabExpense")}
+          title={t("month.chartTabExpense")}
           onclick={() => selectMobileChart("expense")}
         >
-          {t("month.chartTabExpense")}
+          <BadgeIcon name="fixed" />
         </button>
       </div>
     </div>
@@ -394,6 +399,7 @@
   .chart-tabs, .chart-tabs-skel { display: none; }
   .chart-tabs {
     position: relative;
+    flex-shrink: 0;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: center;
     padding: 3px;
@@ -401,6 +407,7 @@
     background: var(--bg-muted);
     border: 1px solid var(--surface-border);
   }
+  .chart-tabs-skel { flex-shrink: 0; }
   .chart-tab-indicator {
     position: absolute;
     top: 3px;
@@ -417,16 +424,18 @@
   .chart-tab {
     position: relative;
     z-index: var(--z-raised);
-    padding: 0.24rem 0.7rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 26px;
+    padding: 0;
     border-radius: var(--radius-pill);
-    font-size: var(--fs-caption);
-    font-weight: 700;
-    white-space: nowrap;
-    text-align: center;
     color: var(--text-tertiary);
     background: transparent;
     transition: color var(--dur-fast) var(--ease-out);
   }
+  .chart-tab :global(.badge-icon) { width: 15px; height: 15px; }
   .chart-tab:hover { color: var(--text-secondary); }
   .chart-tab:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
   .chart-tab.active { color: var(--text-primary); }
@@ -562,7 +571,8 @@
       --chart-note-skel-h: 1.125rem;
       --bar-val-skel-h: 0.8rem;
     }
-    .chart-header { margin-bottom: 0.85rem; }
+    .chart-header { margin-bottom: 0.85rem; flex-wrap: nowrap; gap: 0.5rem; }
+    .chart-title { min-width: 0; font-size: 0.86rem; line-height: 1.25; }
     .chart-tabs { display: inline-grid; }
     .chart-tabs-skel { display: block; }
     .bar-chart.mobile-hidden { display: none; }
