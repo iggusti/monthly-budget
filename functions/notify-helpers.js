@@ -73,13 +73,14 @@ function isPrunableJob(job, nowMs = Date.now(), sentRetentionDays = 14, errorRet
  * Devices belonging to the editor are dropped, so nobody gets a push for
  * their own edit. Both family members can have several browsers registered.
  */
-function groupRecipients(devices, editorUid) {
+function groupRecipients(devices, editorUid, editorRecipientFallback = null) {
   const groups = [];
   const seen = new Map();
   const list = Array.isArray(devices) ? devices : [];
   const actor = editorUid ? list.find((device) => device && device.uid === editorUid) : null;
+  const fallback = editorRecipientFallback === "husband" || editorRecipientFallback === "wife" ? editorRecipientFallback : null;
   const actorRecipient =
-    actor && (actor.recipient === "husband" || actor.recipient === "wife") ? actor.recipient : null;
+    actor && (actor.recipient === "husband" || actor.recipient === "wife") ? actor.recipient : fallback;
 
   for (const device of list) {
     if (!device || device.enabled === false || !device.uid) continue;
@@ -144,8 +145,9 @@ function isPermanentTelegramError(result) {
 /** Activity jobs notify the other device; if none exists, tell the actor. */
 function activitySends({ activity, monthId, editorUid, devices, env, deliveredChats = [] }) {
   const payload = { ...activity, monthId: activity?.monthId || monthId || null };
+  const actorRecipient = activity?.editorRecipient || null;
   const allGroups = groupRecipients(devices, null);
-  const otherGroups = groupRecipients(devices, editorUid);
+  const otherGroups = groupRecipients(devices, editorUid, actorRecipient);
   let groups = otherGroups.length ? otherGroups : allGroups;
   if (groups.length === 0) {
     // Login and "disable notifications" can happen before any device record
@@ -160,6 +162,7 @@ function activitySends({ activity, monthId, editorUid, devices, env, deliveredCh
     const content = buildActivityContent(group.lang, payload, {
       recipient: group.recipient,
       editorUid: editorUid || payload.editorUid || null,
+      editorRecipient: actorRecipient,
       devices
     });
     for (const chatId of chatIds) {
@@ -195,10 +198,11 @@ function plannedSends({ before, after, monthId, editorUid, devices, env, job, de
   }
   if (events.length === 0 && completedFixed.length === 0) return [];
 
-  let groups = groupRecipients(devices, editor);
+  const actorRecipient = job?.editorRecipient || null;
+  let groups = groupRecipients(devices, editor, actorRecipient);
   if (groups.length === 0) {
     const actor = (Array.isArray(devices) ? devices : []).find((device) => device?.uid === editor);
-    groups = configuredGroups(env, actor?.recipient || null);
+    groups = configuredGroups(env, actor?.recipient || actorRecipient || null);
   }
   if (groups.length === 0) return [];
 
@@ -212,6 +216,7 @@ function plannedSends({ before, after, monthId, editorUid, devices, env, job, de
     const content = buildContent(group.lang, monthTitle, events, {
       recipient: group.recipient,
       editorUid: editor,
+      editorRecipient: actorRecipient,
       devices,
       completedFixed,
       outcome: job?.outcome || "success",

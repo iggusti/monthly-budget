@@ -83,6 +83,16 @@ describe("backup", () => {
     expect(lines[5]).toContain("'+cmd");
   });
 
+  it("handles minimal backups with omitted optional buckets and fields", () => {
+    const { budgets, skipped } = parseBackup(
+      JSON.stringify([{ id: "2026-11", husbandFixed: [{ id: "a", name: "Rent", amount: 1000 }] }])
+    );
+    expect(skipped).toBe(0);
+    expect(budgets).toHaveLength(1);
+    expect(budgets[0].husbandIncome).toBe(0);
+    expect(budgets[0].wifeDailyFromSavings).toEqual([]);
+  });
+
   it("summarises added vs replaced periods before restore", () => {
     const b1 = createEmptyBudget("2026-10");
     const b2 = createEmptyBudget("2026-11");

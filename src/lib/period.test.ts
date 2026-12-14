@@ -174,6 +174,14 @@ describe("listedPeriodIds", () => {
   });
 });
 
+describe("listedPeriodIds across year boundary", () => {
+  it("keeps the active December period listed when January upcoming appears on the 21st", () => {
+    const ids = listedPeriodIds(new Date(2027, 0, 21));
+    expect(ids).toContain("2026-12");
+    expect(ids[ids.length - 1]).toBe("2027-01");
+  });
+});
+
 describe("previousMonthId", () => {
   it("steps back one calendar month", () => {
     expect(previousMonthId("2026-10")).toBe("2026-09");

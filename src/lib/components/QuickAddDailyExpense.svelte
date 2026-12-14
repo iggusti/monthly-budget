@@ -165,6 +165,7 @@
   }
 
   function onDragStart(event: PointerEvent) {
+    if (saving) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if ((event.target as HTMLElement).closest("button")) return;
     if (snapTimer) clearTimeout(snapTimer);
@@ -176,7 +177,7 @@
   }
 
   function onDragMove(event: PointerEvent) {
-    if (!dragging || !dialogEl) return;
+    if (saving || !dragging || !dialogEl) return;
     const delta = Math.max(0, event.clientY - dragStartY);
     dialogEl.style.transform = `translateY(${delta}px)`;
   }
@@ -184,14 +185,14 @@
   function onDragEnd(event: PointerEvent) {
     if (!dragging || !dialogEl) return;
     dragging = false;
+    if (saving) return;
     const delta = Math.max(0, event.clientY - dragStartY);
     const quickFlick = delta > 40 && event.timeStamp - dragStartTime < 250;
     const threshold = Math.min(120, (dialogEl.offsetHeight || 400) * 0.25);
 
     if (delta > threshold || quickFlick) {
       // Keep the sheet under the finger; the outro continues from `delta`.
-      sheetOutFrom = delta;
-      onClose();
+      closeSheet(delta);
       return;
     }
 
@@ -314,7 +315,14 @@
 
 <svelte:window onkeydown={onKeydown} onfocusin={keepFieldVisible} />
 
-<div class="sheet-overlay" role="presentation" transition:fade={motionFade(MOTION.base)}>
+<div
+  class="sheet-overlay"
+  role="presentation"
+  transition:fade={motionFade(MOTION.base)}
+  onclick={(e) => {
+    if (e.target === e.currentTarget) closeSheet();
+  }}
+>
   <div
     class="sheet"
     role="dialog"

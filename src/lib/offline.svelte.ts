@@ -29,3 +29,18 @@ export function watchNetworkStatus(): () => void {
     listening = false;
   };
 }
+
+/**
+ * Resolve a Firestore write cleanly even while offline: when `persistentLocalCache`
+ * is active, writes hit IndexedDB immediately and only resolve their promise
+ * once the server acknowledges them.
+ */
+export async function awaitWriteOrOfflineQueue(writePromise: Promise<unknown>): Promise<void> {
+  if (!network.online) {
+    void writePromise.catch((error) => {
+      console.error("Deferred offline write failed:", error);
+    });
+    return;
+  }
+  await writePromise;
+}

@@ -322,6 +322,11 @@ export const en: Dict = {
   "month.periodCancel": "Cancel",
   "month.periodInvalidRange": "End date must be on or after start date.",
   "month.periodSaved": "Period dates updated",
+  "toast.loadFailed": "Couldn't load data. Please try again.",
+  "dashboard.filterEmptyHint": "Try adjusting your active filters.",
+  "backup.pdfPaid": "Paid",
+  "backup.pdfUnpaid": "Unpaid",
+  "backup.pdfStatus": "Status",
 };
 
 export const id: Dict = {
@@ -645,6 +650,11 @@ export const id: Dict = {
   "month.periodCancel": "Batal",
   "month.periodInvalidRange": "Tanggal selesai harus sama atau setelah tanggal mulai.",
   "month.periodSaved": "Tanggal periode diperbarui",
+  "toast.loadFailed": "Gagal memuat data. Coba lagi.",
+  "dashboard.filterEmptyHint": "Coba ubah filter yang sedang aktif.",
+  "backup.pdfPaid": "Lunas",
+  "backup.pdfUnpaid": "Belum lunas",
+  "backup.pdfStatus": "Status",
 };
 
 export const dictionaries: Record<"en" | "id", Dict> = { en, id };

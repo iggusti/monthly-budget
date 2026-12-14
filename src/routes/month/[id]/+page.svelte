@@ -9,17 +9,19 @@
   import BudgetCharts from "#lib/components/BudgetCharts.svelte";
   import PeriodDatesEditor from "#lib/components/PeriodDatesEditor.svelte";
   import MonthSectionNav from "#lib/components/MonthSectionNav.svelte";
-  import { subscribeBudget, fetchMonthIds, mutateBudget } from "#lib/budget-store";
+  import { subscribeBudget, fetchBudget, fetchMonthIds, mutateBudget } from "#lib/budget-store";
   import {
     BUDGET_SECTION_KEYS,
     computeTotals,
+    createBudgetFromPrevious,
     createEmptyBudget,
     formatCurrency,
     formatPeriod,
     totalExpenses,
     type MonthBudget,
     type ExpenseItem,
-    type DailyExpense
+    type DailyExpense,
+    type ExpenseSectionKey
   } from "#lib/types";
   import { isAuthenticated } from "#lib/auth";
   import {
@@ -33,6 +35,7 @@
     isUpcomingPeriod,
     monthLabel,
     periodDateRange,
+    previousMonthId,
     remainingPeriodDays
   } from "#lib/period";
   import { matchesQuery } from "#lib/search";
@@ -75,7 +78,9 @@
   let budget = $state<MonthBudget>(createEmptyBudget("2026-01"));
   let loading = $state(true);
   let navLoading = $state(true);
-  let saving = $state(false);
+  let savingCount = $state(0);
+  const saving = $derived(savingCount > 0);
+  let mutationSeq = 0;
   let savedAt = $state<string>("");
   let showSectionNav = $state(false);
   let searchQuery = $state("");
@@ -117,12 +122,12 @@
   }
 
   $effect(() => {
-    if (searchActive && firstMatchedIndex !== -1) {
-      const target = document.getElementById(`section-${firstMatchedIndex + 1}`);
-      if (target) {
-        scrollToSection(target);
-        target.focus({ preventScroll: true });
-      }
+    const query = searchQuery.trim();
+    if (!query) return;
+    const matched = untrack(() => firstMatchedIndex);
+    if (matched !== -1) {
+      const target = document.getElementById(`section-${matched + 1}`);
+      if (target) scrollToSection(target);
     }
   });
 
@@ -266,16 +271,55 @@
 
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
-    subscribeBudget(monthId, (next) => {
-      if (disposed) return;
-      budget = next;
-      loading = false;
-    })
+    let seededFromPrev = false;
+    subscribeBudget(
+      monthId,
+      (next, exists) => {
+        if (disposed) return;
+        if (exists) {
+          budget = next;
+          loading = false;
+          if (!allMonthIds.includes(monthId)) {
+            allMonthIds = [...allMonthIds, monthId].sort();
+          }
+          return;
+        }
+        if (!seededFromPrev && !isPastPeriodId(monthId, now)) {
+          seededFromPrev = true;
+          void fetchBudget(previousMonthId(monthId))
+            .then((prev) => {
+              if (disposed || mutationSeq > 0) return;
+              budget = createBudgetFromPrevious(monthId, prev);
+              loading = false;
+            })
+            .catch(() => {
+              if (!disposed) {
+                budget = next;
+                loading = false;
+              }
+            });
+        } else {
+          budget = next;
+          loading = false;
+        }
+      },
+      () => {
+        if (disposed) return;
+        loading = false;
+        toastError(t("toast.loadFailed"));
+      }
+    )
       .then((stop) => {
         if (disposed) stop();
         else unsubscribe = stop;
       })
-      .catch((error) => console.error(`Failed to subscribe to budget ${monthId}:`, error));
+      .catch((error) => {
+        console.error(`Failed to subscribe to budget ${monthId}:`, error);
+        if (!disposed) {
+          loading = false;
+          toastError(t("toast.loadFailed"));
+        }
+      });
 
     return () => {
       disposed = true;
@@ -284,25 +328,43 @@
   });
 
   async function runMutation(mutator: (latest: MonthBudget) => MonthBudget): Promise<boolean> {
+    const seq = ++mutationSeq;
     const previous = budget;
     budget = mutator(previous);
-    saving = true;
+    savingCount += 1;
     try {
       const committed = await mutateBudget(monthId, mutator, previous);
-      budget = committed;
+      if (seq === mutationSeq) budget = committed;
       savedAt = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      if (!allMonthIds.includes(monthId)) {
+        allMonthIds = [...allMonthIds, monthId].sort();
+      }
       return true;
     } catch (error) {
-      budget = previous;
+      if (seq === mutationSeq) budget = previous;
       console.error("Save failed:", error);
       return false;
     } finally {
-      saving = false;
+      savingCount = Math.max(0, savingCount - 1);
     }
   }
 
   function update<K extends keyof MonthBudget>(key: K, value: MonthBudget[K]): Promise<boolean> {
     return runMutation((latest) => ({ ...latest, [key]: value }));
+  }
+
+  function mutateSection(
+    key: ExpenseSectionKey,
+    mutator: (current: ExpenseItem[]) => ExpenseItem[]
+  ): Promise<boolean> {
+    return runMutation((latest) => {
+      const current = (latest[key] ?? []) as ExpenseItem[];
+      const next = mutator(current);
+      return {
+        ...latest,
+        [key]: key.includes("Daily") ? toDailyExpenses(next) : next
+      };
+    });
   }
 
   const isPastMonth = $derived(isPastPeriodId(monthId, now));
@@ -667,6 +729,7 @@
           confirmChanges={!isActiveMonth}
           readOnly={isLocked}
           noRowShift
+          singleEntry
           title={t("month.section1")}
           sectionIndex={0}
           highlightedQuery={searchQuery}
@@ -685,6 +748,7 @@
           confirmChanges={!isActiveMonth}
           readOnly={isLocked}
           noRowShift
+          singleEntry
           title={t("month.section2")}
           sectionIndex={1}
           highlightedQuery={searchQuery}
@@ -713,6 +777,7 @@
           allCheckedToast={t("toast.husbandFixedAllChecked")}
           items={budget.husbandFixed}
           onChange={(items: ExpenseItem[]) => update("husbandFixed", items)}
+          onMutate={(m) => mutateSection("husbandFixed", m)}
           footerLabel={t("month.husbandFixedRemaining")}
           sectionKey="hf"
           dragGroup="fixed"
@@ -740,6 +805,7 @@
           allCheckedToast={t("toast.wifeFixedAllChecked")}
           items={budget.wifeFixed}
           onChange={(items: ExpenseItem[]) => update("wifeFixed", items)}
+          onMutate={(m) => mutateSection("wifeFixed", m)}
           footerLabel={t("month.wifeFixedRemaining")}
           sectionKey="wf"
           dragGroup="fixed"
@@ -767,6 +833,7 @@
           periodStart={activePeriodStart}
           periodEnd={activePeriodEnd}
           onChange={(items: ExpenseItem[]) => update("husbandDailyFromSalary", toDailyExpenses(items))}
+          onMutate={(m) => mutateSection("husbandDailyFromSalary", m)}
           footerLabel={t("month.subtotalSalary")}
           footerValue={totals.husbandDailyFromSalaryTotal}
           footerPlan={{
@@ -814,6 +881,7 @@
           periodStart={activePeriodStart}
           periodEnd={activePeriodEnd}
           onChange={(items: ExpenseItem[]) => update("husbandDailyFromSavings", toDailyExpenses(items))}
+          onMutate={(m) => mutateSection("husbandDailyFromSavings", m)}
           footerLabel={t("month.subtotalSavings")}
           footerValue={totals.husbandDailyFromSavingsTotal}
           sectionKey="hsv"
@@ -842,6 +910,7 @@
           periodStart={activePeriodStart}
           periodEnd={activePeriodEnd}
           onChange={(items: ExpenseItem[]) => update("wifeDailyFromSalary", toDailyExpenses(items))}
+          onMutate={(m) => mutateSection("wifeDailyFromSalary", m)}
           footerLabel={t("month.subtotalSalary")}
           footerValue={totals.wifeDailyFromSalaryTotal}
           footerPlan={{
@@ -879,6 +948,7 @@
           periodStart={activePeriodStart}
           periodEnd={activePeriodEnd}
           onChange={(items: ExpenseItem[]) => update("wifeDailyFromSavings", toDailyExpenses(items))}
+          onMutate={(m) => mutateSection("wifeDailyFromSavings", m)}
           footerLabel={t("month.subtotalSavings")}
           footerValue={totals.wifeDailyFromSavingsTotal}
           sectionKey="wsv"

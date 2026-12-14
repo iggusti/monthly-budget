@@ -5,7 +5,7 @@ import {
   getFirestoreApi
 } from "./firebase";
 import { ensureAuthSession } from "./auth";
-import { network } from "./offline.svelte";
+import { awaitWriteOrOfflineQueue, network } from "./offline.svelte";
 import { normalizeBudget, withExpenseTimestamps, type MonthBudget } from "./types";
 import { logActivity } from "./activity";
 
@@ -37,21 +37,6 @@ function addCachedMonthId(id: string): void {
 function removeCachedMonthId(id: string): void {
   if (!cachedMonthIds) return;
   cachedMonthIds = cachedMonthIds.filter((entry) => entry !== id);
-}
-
-/**
- * Resolve a Firestore write cleanly even while offline: when `persistentLocalCache`
- * is active, `setDoc` writes to IndexedDB right away and only resolves its
- * returned promise once the server acknowledges it.
- */
-async function awaitWriteOrOfflineQueue(writePromise: Promise<unknown>): Promise<void> {
-  if (!network.online) {
-    void writePromise.catch((error) => {
-      console.error("Deferred offline write failed:", error);
-    });
-    return;
-  }
-  await writePromise;
 }
 
 /**
@@ -91,7 +76,7 @@ async function enqueueNotification(job: {
       action: job.action || "budget.save",
       outcome: "error",
       monthId: job.monthId,
-      detail: job.detail || "Gagal mengantre notifikasi",
+      detail: job.detail || "Failed to queue notification",
       editorUid: job.editorUid,
       error
     });
@@ -173,7 +158,8 @@ export async function fetchMonthIds(forceRefresh = false): Promise<string[]> {
  */
 export async function subscribeBudget(
   id: string,
-  onChange: (_budget: MonthBudget) => void
+  onChange: (_budget: MonthBudget, _exists: boolean) => void,
+  onError?: (_error: unknown) => void
 ): Promise<() => void> {
   await ensureAuthSession();
   const { db, doc, onSnapshot } = await getFirestoreApi();
@@ -182,20 +168,22 @@ export async function subscribeBudget(
     (snapshot) => {
       if (snapshot.exists()) {
         addCachedMonthId(id);
-        onChange(normalizeBudget(id, snapshot.data() as Partial<MonthBudget>));
+        onChange(normalizeBudget(id, snapshot.data() as Partial<MonthBudget>), true);
       } else {
-        onChange(normalizeBudget(id, undefined));
+        onChange(normalizeBudget(id, undefined), false);
       }
     },
     (error) => {
       console.error(`Failed to subscribe to budget ${id}:`, error);
+      onError?.(error);
     }
   );
 }
 
 /** Live-subscribe to all budget documents, newest first. Returns an unsubscribe function. */
 export async function subscribeAllBudgets(
-  onChange: (_budgets: MonthBudget[]) => void
+  onChange: (_budgets: MonthBudget[]) => void,
+  onError?: (_error: unknown) => void
 ): Promise<() => void> {
   await ensureAuthSession();
   const { db, collection, onSnapshot } = await getFirestoreApi();
@@ -206,6 +194,7 @@ export async function subscribeAllBudgets(
     },
     (error) => {
       console.error("Failed to subscribe to budgets:", error);
+      onError?.(error);
     }
   );
 }
@@ -335,6 +324,80 @@ export async function mutateBudget(
       outcome: "error",
       monthId: id,
       detail: fallbackCurrent.title || id,
+      editorUid: uid,
+      error
+    });
+    throw error;
+  }
+}
+
+/**
+ * Create a budget document only if it does not exist on the server yet.
+ * Prevents two family members tapping the same empty month card at once from
+ * overwriting each other's initial budget.
+ */
+export async function createBudgetIfMissing(
+  id: string,
+  buildInitial: () => Promise<MonthBudget> | MonthBudget
+): Promise<{ budget: MonthBudget; created: boolean }> {
+  const uid = (await ensureAuthSession()) ?? auth.currentUser?.uid ?? null;
+  if (!network.online) {
+    const initial = await buildInitial();
+    await saveBudget(initial);
+    return { budget: initial, created: true };
+  }
+
+  const initial = await buildInitial();
+  try {
+    const { db, doc, runTransaction } = await getFirestoreApi();
+    const ref = doc(db, BUDGET_COLLECTION, id);
+
+    const outcome = await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      if (snapshot.exists()) {
+        return {
+          budget: normalizeBudget(id, snapshot.data() as Partial<MonthBudget>),
+          created: false
+        };
+      }
+      const now = new Date();
+      const stamped = withExpenseTimestamps(
+        null,
+        {
+          ...initial,
+          id,
+          updatedAt: now.toISOString(),
+          lastEditBy: uid
+        },
+        now
+      );
+      transaction.set(ref, stamped);
+      return { budget: stamped, created: true };
+    });
+
+    addCachedMonthId(id);
+    if (outcome.created) {
+      await enqueueNotification({
+        monthId: id,
+        before: null,
+        after: outcome.budget as unknown as Record<string, unknown>,
+        editorUid: uid,
+        action: "budget.save",
+        detail: outcome.budget.title || id
+      });
+    }
+    return outcome;
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === "unavailable" || code === "failed-precondition" || !network.online) {
+      await saveBudget(initial);
+      return { budget: initial, created: true };
+    }
+    await logActivity({
+      action: "budget.save",
+      outcome: "error",
+      monthId: id,
+      detail: initial.title || id,
       editorUid: uid,
       error
     });

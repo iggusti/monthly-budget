@@ -6,7 +6,7 @@
  * so the parsing rules can be unit-tested without Svelte.
  */
 
-import { normalizeBudget, type DailyExpense, type FixedExpense, type MonthBudget } from "./types";
+import { makeId, normalizeBudget, type DailyExpense, type FixedExpense, type MonthBudget } from "./types";
 
 export const BACKUP_APP = "monthly-budget-nia-ilham";
 export const BACKUP_VERSION = 1;
@@ -72,7 +72,8 @@ function validItem(value: unknown): value is FixedExpense | DailyExpense {
     typeof value.name === "string" &&
     value.name.trim().length > 0 &&
     typeof value.amount === "number" &&
-    Number.isFinite(value.amount)
+    Number.isFinite(value.amount) &&
+    value.amount >= 0
   );
 }
 
@@ -116,7 +117,11 @@ export function parseBackup(text: string): { budgets: MonthBudget[]; skipped: nu
       !isRecord(raw) ||
       typeof raw.id !== "string" ||
       !MONTH_ID.test(raw.id) ||
-      NUMBER_KEYS.some((key) => key in raw && (typeof raw[key] !== "number" || !Number.isFinite(raw[key]))) ||
+      NUMBER_KEYS.some(
+        (key) =>
+          key in raw &&
+          (typeof raw[key] !== "number" || !Number.isFinite(raw[key]) || (raw[key] as number) < 0)
+      ) ||
       ARRAY_KEYS.some((key) => key in raw && !Array.isArray(raw[key]))
     ) {
       skipped++;
@@ -125,18 +130,32 @@ export function parseBackup(text: string): { budgets: MonthBudget[]; skipped: nu
 
     const id = raw.id;
     const clean: Record<string, unknown> = { id };
-    for (const key of ["title", "period", "periodStart", "periodEnd"] as const) {
+    for (const key of ["title", "period"] as const) {
       if (typeof raw[key] === "string") clean[key] = raw[key];
+    }
+    for (const key of ["periodStart", "periodEnd"] as const) {
+      if (typeof raw[key] === "string" && DAY.test(raw[key])) clean[key] = raw[key];
     }
     if (typeof raw.transferReceived === "boolean") clean.transferReceived = raw.transferReceived;
     if (typeof raw.locked === "boolean") clean.locked = raw.locked;
     for (const key of NUMBER_KEYS) {
-      clean[key] = raw[key];
+      if (key in raw) clean[key] = raw[key];
     }
 
     for (const key of ARRAY_KEYS) {
-      const items = (raw[key] as unknown[]).filter(validItem).map(sanitizeItem);
-      skipped += (raw[key] as unknown[]).length - items.length;
+      const rawItems = Array.isArray(raw[key]) ? (raw[key] as unknown[]) : [];
+      const seenItemIds = new Set<string>();
+      const items = rawItems
+        .filter(validItem)
+        .map((item) => {
+          const sanitized = sanitizeItem(item);
+          if (seenItemIds.has(sanitized.id)) {
+            return { ...sanitized, id: makeId() };
+          }
+          seenItemIds.add(sanitized.id);
+          return sanitized;
+        });
+      skipped += rawItems.length - items.length;
       clean[key] = items;
     }
 

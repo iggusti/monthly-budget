@@ -6,7 +6,8 @@
  * period summary followed by one page per period with its eight sections.
  */
 
-import { computeTotals, formatCurrency, totalExpenses, todayISO, type MonthBudget } from "./types";
+import { computeTotals, formatCurrency, formatPeriod, totalExpenses, todayISO, type MonthBudget } from "./types";
+import { monthLabel } from "./period";
 
 export interface PdfLabels {
   title: string;
@@ -21,6 +22,10 @@ export interface PdfLabels {
   date: string;
   noItems: string;
   page: string;
+  locale?: string;
+  status?: string;
+  paid?: string;
+  unpaid?: string;
   sections: readonly [
     string,
     string,
@@ -87,10 +92,15 @@ export async function buildBudgetsPdf(
   function table(head: string[], rows: string[][], rightAlign: number[] = []) {
     const columnStyles: Record<number, { halign: "right" }> = {};
     for (const column of rightAlign) columnStyles[column] = { halign: "right" };
+    const safeHead = head.map((cell) => safe(cell));
+    const safeRows =
+      rows.length > 0
+        ? rows.map((row) => row.map((cell) => safe(cell)))
+        : [[safe(labels.noItems)]];
     autoTable(doc, {
       startY: y,
-      head: [head],
-      body: rows.length > 0 ? rows : [[labels.noItems]],
+      head: [safeHead],
+      body: safeRows,
       theme: "striped",
       margin: { left: margin, right: margin },
       styles: {
@@ -118,7 +128,7 @@ export async function buildBudgetsPdf(
     doc.setTextColor(...TEAL);
     doc.text(safe(title), margin + 2, y);
     y += 6;
-    table(head, rows, head.length > 2 ? [1] : [1]);
+    table(head, rows, [1]);
   }
 
   // Cover page: title, generation date and the one-glance summary.
@@ -132,6 +142,11 @@ export async function buildBudgetsPdf(
   doc.setFontSize(9);
   doc.text(safe(labels.generated), margin, 22);
 
+  const locale = labels.locale || "en-US";
+  const periodTitle = (budget: MonthBudget) => monthLabel(budget.id, locale) || budget.title || budget.id;
+  const periodRange = (budget: MonthBudget) =>
+    formatPeriod(budget.periodStart, budget.periodEnd, locale) || budget.period;
+
   y = 40;
   doc.setFont("helvetica", "bold");
   doc.setFontSize(12);
@@ -143,7 +158,7 @@ export async function buildBudgetsPdf(
     budgets.map((budget) => {
       const totals = computeTotals(budget);
       return [
-        `${budget.title} (${budget.id})`,
+        `${periodTitle(budget)} (${budget.id})`,
         formatCurrency(totals.totalIncome),
         formatCurrency(totalExpenses(totals))
       ];
@@ -157,14 +172,14 @@ export async function buildBudgetsPdf(
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
     doc.setTextColor(...INK);
-    doc.text(safe(budget.title || budget.id), margin, y);
+    doc.text(safe(periodTitle(budget)), margin, y);
     y += 7;
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...MUTED);
     doc.text(
       safe(
-        `${labels.period}: ${budget.period}  |  ${labels.totalIncome}: ${formatCurrency(totals.totalIncome)}  |  ${labels.totalExpense}: ${formatCurrency(totalExpenses(totals))}`
+        `${labels.period}: ${periodRange(budget)}  |  ${labels.totalIncome}: ${formatCurrency(totals.totalIncome)}  |  ${labels.totalExpense}: ${formatCurrency(totalExpenses(totals))}`
       ),
       margin,
       y
@@ -175,10 +190,13 @@ export async function buildBudgetsPdf(
     section(labels.sections[0], [labels.name, labels.amount], [[labels.totalIncome, ...money(budget.husbandIncome)]]);
     section(labels.sections[1], [labels.name, labels.amount], [[labels.totalIncome, ...money(budget.wifeIncome)]]);
 
-    const fixed = (items: readonly { name: string; amount: number }[]) =>
-      items.map((item) => [item.name, formatCurrency(item.amount)]);
-    section(labels.sections[2], [labels.name, labels.amount], fixed(budget.husbandFixed));
-    section(labels.sections[3], [labels.name, labels.amount], fixed(budget.wifeFixed));
+    const statusLabel = labels.status || "Status";
+    const paidLabel = labels.paid || "Paid";
+    const unpaidLabel = labels.unpaid || "Unpaid";
+    const fixed = (items: readonly { name: string; amount: number; checked?: boolean }[]) =>
+      items.map((item) => [item.name, formatCurrency(item.amount), item.checked ? paidLabel : unpaidLabel]);
+    section(labels.sections[2], [labels.name, labels.amount, statusLabel], fixed(budget.husbandFixed));
+    section(labels.sections[3], [labels.name, labels.amount, statusLabel], fixed(budget.wifeFixed));
 
     const daily = (items: readonly { name: string; amount: number; method?: string; date?: string }[]) =>
       items.map((item) => [item.name, formatCurrency(item.amount), item.method ?? "", item.date ?? ""]);

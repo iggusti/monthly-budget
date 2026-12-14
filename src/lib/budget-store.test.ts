@@ -44,7 +44,10 @@ vi.mock("./auth", () => ({
 }));
 
 vi.mock("./offline.svelte", () => ({
-  network: { online: true }
+  network: { online: true },
+  awaitWriteOrOfflineQueue: vi.fn(async (writePromise: Promise<unknown>) => {
+    await writePromise;
+  })
 }));
 
 describe("budget-store", () => {
@@ -99,5 +102,22 @@ describe("budget-store", () => {
     expect(result.wifeFixed).toHaveLength(1);
     expect(runTransactionMock).toHaveBeenCalledTimes(1);
     expect(outbox.size).toBe(1);
+  });
+
+  it("createBudgetIfMissing does not overwrite an existing server budget", async () => {
+    const existing: MonthBudget = {
+      ...createEmptyBudget("2026-12"),
+      husbandIncome: 12_000_000,
+      husbandFixed: [{ id: "h1", name: "Rent", amount: 2_500_000 }]
+    };
+    store.set("2026-12", existing as unknown as Record<string, unknown>);
+
+    const { createBudgetIfMissing } = await import("./budget-store");
+    const result = await createBudgetIfMissing("2026-12", () => createEmptyBudget("2026-12"));
+
+    expect(result.created).toBe(false);
+    expect(result.budget.husbandIncome).toBe(12_000_000);
+    expect(result.budget.husbandFixed).toHaveLength(1);
+    expect(outbox.size).toBe(0);
   });
 });

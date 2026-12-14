@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { fade } from "svelte/transition";
   import { MOTION, motionFade } from "#lib/motion";
-  import { login, isAuthenticated } from "#lib/auth";
+  import { loginWithStatus, isAuthenticated } from "#lib/auth";
   import { t } from "#lib/i18n.svelte";
   import { toastError, toastSuccess } from "#lib/toast.svelte";
   import { syncTheme } from "#lib/theme.svelte";
@@ -32,16 +32,16 @@
     if (loading || !keyword.trim()) return;
     loading = true;
     hasError = false;
-    const ok = await login(keyword);
+    const status = await loginWithStatus(keyword);
     loading = false;
-    if (ok) {
+    if (status === "ok") {
       toastSuccess(t("toast.loginSuccess"));
       void goto("/");
-    } else {
+    } else if (status === "invalid-keyword") {
       hasError = true;
-      toastError(t("toast.loginFailed"));
+      toastError(t("login.error"));
       shake = true;
-      setTimeout(() => (shake = false), 500);
+      setTimeout(() => (shake = false), 500); } else { toastError(t("toast.loginFailed"));
     }
   }
 </script>

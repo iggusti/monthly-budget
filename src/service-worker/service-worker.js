@@ -73,7 +73,7 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match("./index.html"))
+        .catch(async () => (await caches.match("./index.html")) || (await caches.match("./")) || Response.error())
     );
   }
 });

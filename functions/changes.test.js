@@ -117,6 +117,27 @@ describe("collectEvents", () => {
   it("tolerates missing lists", () => {
     expect(collectEvents(undefined, {})).toEqual([]);
   });
+
+  it("detects an item moved between sections as a move event", () => {
+    const item = expense("m1", "Kopi", 25000, "QRIS · Bank Jago");
+    const before = doc({ husbandDailyFromSalary: [item] });
+    const after = doc({ husbandDailyFromSavings: [{ ...item, updatedAt: "2026-11-26T05:00:00.000Z" }] });
+    const events = collectEvents(before, after);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "move",
+      fromSection: { key: "husbandDailyFromSalary" },
+      section: { key: "husbandDailyFromSavings" },
+      item: { id: "m1", name: "Kopi" }
+    });
+    const content = buildContent("id", "November 2026", events, {
+      recipient: "wife",
+      editorUid: "u1",
+      devices: [{ uid: "u1", recipient: "husband", lang: "en", enabled: true }]
+    });
+    expect(content.title).toBe("Pengeluaran dipindahkan");
+    expect(content.html).toContain("Harian suami (gaji) → <b>Harian suami (tabungan)</b>");
+  });
 });
 
 describe("buildContent", () => {

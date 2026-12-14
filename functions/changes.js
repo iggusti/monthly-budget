@@ -41,6 +41,9 @@ const TEXT = {
     status: "Status",
     transferReceived: "Transfer diterima",
     transferPending: "Transfer ditandai belum diterima",
+    move: "Pengeluaran dipindahkan",
+    from: "Dari",
+    to: "Ke",
     paid: "Lunas",
     unpaid: "Belum lunas",
     fromHusband: "dari suami",
@@ -78,6 +81,9 @@ const TEXT = {
     status: "Status",
     transferReceived: "Transfer received",
     transferPending: "Transfer marked pending",
+    move: "Expense moved",
+    from: "From",
+    to: "To",
     paid: "Paid",
     unpaid: "Unpaid",
     fromHusband: "from husband",
@@ -98,7 +104,7 @@ const TEXT = {
   }
 };
 
-const ICONS = { add: "🟢", edit: "✏️", delete: "🔴", transfer: "🔁", "month-delete": "🗑️", many: "📊" };
+const ICONS = { add: "🟢", edit: "✏️", delete: "🔴", move: "⇄", transfer: "🔁", "month-delete": "🗑️", many: "📊" };
 
 const ACTIVITY_LABEL = {
   id: {
@@ -158,7 +164,10 @@ function escapeHtml(value) {
 
 function formatDate(value) {
   if (!value) return "—";
-  const date = new Date(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+  const date = match
+    ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+    : new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
   return new Intl.DateTimeFormat(NOTIFICATION_LOCALE, NOTIFICATION_DATE_OPTIONS).format(date);
 }
@@ -183,7 +192,7 @@ function eventTimestamp(event, meta = {}) {
   if (!event) return meta?.createdAt || null;
   const item = event.item || {};
   if (event.type === "add") return item.createdAt || meta?.createdAt || null;
-  if (event.type === "edit") return item.updatedAt || meta?.createdAt || null;
+  if (event.type === "edit" || event.type === "move") return item.updatedAt || meta?.createdAt || null;
   if (event.type === "delete") return item.updatedAt || item.createdAt || meta?.createdAt || null;
   return meta?.createdAt || null;
 }
@@ -333,15 +342,50 @@ function collectEvents(before, after) {
     events.push({ type: "transfer", received: Boolean(after?.transferReceived) });
   }
 
+  const rawAdded = [];
+  const rawRemoved = [];
+
   for (const section of SECTIONS) {
     const { added, edited, removed } = diffSection(before?.[section.key], after?.[section.key], section);
 
-    for (const item of added) events.push({ type: "add", section, item });
+    for (const item of added) rawAdded.push({ section, item });
     for (const change of edited) {
       events.push({ type: "edit", section, item: change.item, previous: change.previous });
     }
-    for (const item of removed) events.push({ type: "delete", section, item });
+    for (const item of removed) rawRemoved.push({ section, item });
   }
+
+  const matchedRemovedIndices = new Set();
+  for (const addedEntry of rawAdded) {
+    const id = addedEntry.item?.id ? String(addedEntry.item.id) : "";
+    const matchIndex = id
+      ? rawRemoved.findIndex(
+          (removedEntry, idx) =>
+            !matchedRemovedIndices.has(idx) &&
+            removedEntry.section.key !== addedEntry.section.key &&
+            String(removedEntry.item?.id ?? "") === id
+        )
+      : -1;
+    if (matchIndex !== -1) {
+      matchedRemovedIndices.add(matchIndex);
+      const removedEntry = rawRemoved[matchIndex];
+      events.push({
+        type: "move",
+        section: addedEntry.section,
+        fromSection: removedEntry.section,
+        item: addedEntry.item,
+        previous: removedEntry.item
+      });
+    } else {
+      events.push({ type: "add", section: addedEntry.section, item: addedEntry.item });
+    }
+  }
+
+  rawRemoved.forEach((removedEntry, idx) => {
+    if (!matchedRemovedIndices.has(idx)) {
+      events.push({ type: "delete", section: removedEntry.section, item: removedEntry.item });
+    }
+  });
 
   return events;
 }
@@ -366,8 +410,9 @@ function editorLabel(lang, meta) {
   const editor = (Array.isArray(meta.devices) ? meta.devices : []).find(
     (device) => device && device.uid === meta.editorUid
   );
-  if (editor?.recipient === "husband") return text.fromHusband;
-  if (editor?.recipient === "wife") return text.fromWife;
+  const recipient = editor?.recipient || meta.editorRecipient || null;
+  if (recipient === "husband") return text.fromHusband;
+  if (recipient === "wife") return text.fromWife;
   return text.fromUnknown;
 }
 
@@ -409,6 +454,24 @@ function htmlForSingle(lang, monthTitle, event, meta) {
   const callouts = fixedCompleteCallouts(lang, completedFixed);
   const milestoneBlock = callouts.length ? `\n${callouts.join("\n")}\n` : "";
 
+  if (event.type === "move") {
+    const moveRows = [changeRow(text.category, sectionLabel(lang, event.fromSection), sectionLabel(lang, event.section))];
+    const previous = event.previous || {};
+    if (String(previous.name ?? "") !== String(item.name ?? "")) {
+      moveRows.push(changeRow(text.name, previous.name || "—", name));
+    }
+    if (Number(previous.amount ?? 0) !== Number(item.amount ?? 0)) {
+      moveRows.push(changeRow(text.amount, formatRupiah(previous.amount), amount));
+    }
+    if (String(previous.method ?? "") !== String(item.method ?? "")) {
+      moveRows.push(changeRow(text.method, previous.method || "—", item.method || "—"));
+    }
+    if (String(previous.date ?? "") !== String(item.date ?? "")) {
+      moveRows.push(changeRow(text.date, formatDate(previous.date), formatDate(item.date)));
+    }
+    return `${head}${milestoneBlock}\n<b>${escapeHtml(name)}</b>\n<b>${amount}</b>\n\n${moveRows.join("\n")}\n\n${footer(lang, meta, timestamp)}`;
+  }
+
   if (event.type === "edit") {
     const changes = fixedEditChanges(lang, event);
     return `${head}${milestoneBlock}\n<b>${escapeHtml(name)}</b>\n<b>${amount}</b>\n\n${changes.join("\n")}\n\n${footer(lang, meta, timestamp)}`;
@@ -431,10 +494,13 @@ function htmlForMany(lang, monthTitle, events, meta) {
     const label = event.type === "month-delete" ? text.monthDelete : eventTitle(lang, event.type, event);
     const name = event.item ? event.item.name || "—" : monthTitle || "—";
     const amount = event.item ? formatRupiah(event.item.amount) : "";
-    const subline = [label, sectionLabel(lang, event.section)]
-      .filter(Boolean)
-      .map((part) => escapeHtml(part))
-      .join(" · ");
+    const subline =
+      event.type === "move"
+        ? `${escapeHtml(label)} · ${escapeHtml(sectionLabel(lang, event.fromSection))} → ${escapeHtml(sectionLabel(lang, event.section))}`
+        : [label, sectionLabel(lang, event.section)]
+            .filter(Boolean)
+            .map((part) => escapeHtml(part))
+            .join(" · ");
     return `${index + 1}. <b>${escapeHtml(name)}</b>${amount ? ` — ${escapeHtml(amount)}` : ""}\n   <i>${subline}</i>`;
   });
   const more = events.length > 6 ? `\n\n+${events.length - 6} ${escapeHtml(text.more)}` : "";
@@ -455,7 +521,7 @@ function htmlForMany(lang, monthTitle, events, meta) {
     } else if (event.type === "delete") {
       removed += amount;
       delta -= amount;
-    } else if (event.type === "edit") {
+    } else if (event.type === "edit" || event.type === "move") {
       changed += 1;
       const change = amount - Number(event.previous?.amount || 0);
       delta += change;
@@ -543,6 +609,14 @@ function buildContent(lang, monthTitle, events, meta = {}) {
     const item = event.item;
     const amount = formatRupiah(item.amount);
 
+    if (event.type === "move") {
+      return {
+        title: text.move,
+        body: `${item.name || "—"} · ${amount}\n${sectionLabel(lang, event.fromSection)} → ${sectionLabel(lang, event.section)}`,
+        html: htmlForSingle(lang, monthTitle, event, meta)
+      };
+    }
+
     if (event.type === "edit") {
       const previous = formatRupiah(event.previous?.amount);
       const detail = previous !== amount ? `${text.was} ${previous}` : sectionLabel(lang, event.section);
@@ -571,7 +645,7 @@ function buildContent(lang, monthTitle, events, meta = {}) {
     if (event.type === "transfer") {
       return `• ${eventTitle(lang, event.type, event)}`;
     }
-    const sign = event.type === "add" ? "+" : event.type === "delete" ? "−" : "±";
+    const sign = event.type === "add" ? "+" : event.type === "delete" ? "−" : event.type === "move" ? "⇄" : "±";
     return `${sign} ${event.item.name || "—"} · ${formatRupiah(event.item.amount)}`;
   });
   if (events.length > 4) lines.push(`+${events.length - 4} …`);

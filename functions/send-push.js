@@ -217,12 +217,14 @@ async function main() {
       }
 
       const attempts = Number(job.data.attempts || 0) + 1;
+      const exhausted = attempts >= MAX_ATTEMPTS;
+      const backoffSeconds = Math.min(30 * 2 ** (attempts - 1), 600);
       await job.ref.update({
-        status: attempts >= MAX_ATTEMPTS ? "error" : "pending",
+        status: exhausted ? "error" : "pending",
         attempts,
         lastError: message,
         processingAt: null,
-        retryAfterAt: null,
+        retryAfterAt: exhausted ? null : new Date(Date.now() + backoffSeconds * 1000).toISOString(),
         deliveredChats: delivered
       });
       failed += 1;

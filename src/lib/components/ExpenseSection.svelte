@@ -286,6 +286,8 @@
      * a toast once it settles (`false` means the save failed).
      */
     onChange: (items: ExpenseItem[]) => unknown;
+    /** Optional conflict-safe mutator applied against the latest server list. */
+    onMutate?: (mutator: (current: ExpenseItem[]) => ExpenseItem[]) => Promise<boolean>;
     /** Unique key identifying this section's budget array (used for drag & drop). */
     sectionKey?: string;
     /** Drag group name — items can only be dropped into sections with the same group. */
@@ -302,6 +304,8 @@
     confirmChanges?: boolean;
     /** When true, rows do not slide right on hover (used by the income sections). */
     noRowShift?: boolean;
+    /** When true, only editing the single item is allowed (no add/delete buttons). */
+    singleEntry?: boolean;
     /** When true, the section is view-only: no add, edit, delete, check or drag. */
     readOnly?: boolean;
     /** Optional toast shown when an update checks every item in the section. */
@@ -335,6 +339,7 @@
     footerPace = null,
     footerPlan,
     onChange,
+    onMutate,
     sectionKey,
     dragGroup,
     onExternalDrop,
@@ -342,6 +347,7 @@
     highlightedQuery = "",
     confirmChanges = false,
     noRowShift = false,
+    singleEntry = false,
     readOnly = false,
     allCheckedToast
   }: Props = $props();
@@ -541,9 +547,22 @@
   );
   const remaining = $derived(total - checkedTotal);
 
-  const orderedItems = $derived(
-    checkboxable ? [...items].sort((a, b) => Number(a.checked ?? false) - Number(b.checked ?? false)) : items
-  );
+  const orderedItems = $derived.by(() => {
+    if (checkboxable) {
+      return [...items].sort((a, b) => Number(a.checked ?? false) - Number(b.checked ?? false));
+    }
+    if (withDate) {
+      return [...items].sort((a, b) => {
+        const da = a.date || "";
+        const db = b.date || "";
+        if (da === db) return 0;
+        if (!da) return -1;
+        if (!db) return 1;
+        return da.localeCompare(db);
+      });
+    }
+    return items;
+  });
 
   const searchActive = $derived(highlightedQuery.trim() !== "");
 
@@ -706,7 +725,8 @@
   async function applyChange(
     nextItems: ExpenseItem[],
     action: "add" | "edit" | "delete",
-    undo?: UndoDelete
+    undo?: UndoDelete,
+    mutator?: (current: ExpenseItem[]) => ExpenseItem[]
   ): Promise<boolean> {
     if (readOnly) return false;
     const completedAll =
@@ -715,7 +735,7 @@
       justCheckedAll(items, nextItems, checkboxable);
     let result: unknown;
     try {
-      result = onChange(nextItems);
+      result = onMutate && mutator ? onMutate(mutator) : onChange(nextItems);
     } catch (error) {
       console.error("Failed to update expenses:", error);
       toastError(t("toast.saveFailed"));
@@ -792,15 +812,19 @@
     const nextItems = exists
       ? items.map((item) => (item.id === clean.id ? clean : item))
       : [...items, clean];
+    const mutator = (current: ExpenseItem[]) =>
+      current.some((item) => item.id === clean.id)
+        ? current.map((item) => (item.id === clean.id ? clean : item))
+        : [...current, clean];
 
     if (confirmChanges) {
       const action = exists ? "edit" : "add";
-      pendingChange = { run: () => applyChange(nextItems, action) };
+      pendingChange = { run: () => applyChange(nextItems, action, undefined, mutator) };
       return;
     }
 
     saving = true;
-    const saved = await applyChange(nextItems, exists ? "edit" : "add");
+    const saved = await applyChange(nextItems, exists ? "edit" : "add", undefined, mutator);
     saving = false;
     if (saved) {
       adding = false;
@@ -861,25 +885,83 @@
   }
 
   function remove(id: string) {
-    if (readOnly) return;
-    const target = items.find((item) => item.id === id);
+    if (readOnly || singleEntry) return;
+    const removedIndex = items.findIndex((item) => item.id === id);
+    const target = removedIndex >= 0 ? items[removedIndex] : undefined;
     if (!target) return;
     const before = [...items];
-    void applyChange(before.filter((item) => item.id !== id), "delete", {
-      name: target.name,
-      restore: () => onChange(before)
-    });
+    const restoreMutator = (current: ExpenseItem[]) => {
+      if (current.some((item) => item.id === target.id)) return current;
+      const next = [...current];
+      next.splice(Math.min(removedIndex, next.length), 0, target);
+      return next;
+    };
+    void applyChange(
+      before.filter((item) => item.id !== id),
+      "delete",
+      {
+        name: target.name,
+        restore: () => (onMutate ? onMutate(restoreMutator) : onChange(before))
+      },
+      (current) => current.filter((item) => item.id !== id)
+    );
     if (editingId === id) editingId = null;
     confirmDeleteId = null;
   }
 
   function askRemove(id: string) {
-    if (readOnly) return;
+    if (readOnly || singleEntry) return;
     confirmDeleteId = id;
   }
 
   function cancelDelete() {
     confirmDeleteId = null;
+  }
+
+  function portalToBody(node: HTMLElement) {
+    if (typeof document === "undefined") return {};
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      }
+    };
+  }
+
+  function modalDialog(node: HTMLElement, onEscape: () => void) {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const firstBtn = node.querySelector<HTMLElement>("button, [tabindex]");
+    (firstBtn ?? node).focus({ preventScroll: true });
+
+    const handleKeydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onEscape();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [...node.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )];
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    node.addEventListener("keydown", handleKeydown);
+    return {
+      destroy() {
+        node.removeEventListener("keydown", handleKeydown);
+        previous?.focus({ preventScroll: true });
+      }
+    };
   }
 
   function toggleCheck(id: string, event: Event) {
@@ -892,12 +974,14 @@
     const nextItems = items.map((item) =>
       item.id === id ? { ...item, checked: !item.checked } : item
     );
+    const checkMutator = (curr: ExpenseItem[]) =>
+      curr.map((item) => (item.id === id ? { ...item, checked: !item.checked } : item));
     if (confirmChanges) {
       if (input && current) input.checked = Boolean(current.checked);
-      pendingChange = { run: () => applyChange(nextItems, "edit") };
+      pendingChange = { run: () => applyChange(nextItems, "edit", undefined, checkMutator) };
       return;
     }
-    void applyChange(nextItems, "edit");
+    void applyChange(nextItems, "edit", undefined, checkMutator);
   }
 </script>
 
@@ -912,7 +996,7 @@
     </span>
     <span class="section-title">{title}</span>
     <span class="section-total">{formatCurrency(total)}</span>
-    {#if !readOnly}
+    {#if !readOnly && !singleEntry}
       <button
         class="add-btn"
         class:open={adding}
@@ -970,6 +1054,7 @@
           {checkboxesDisabled}
           {readOnly}
           {noRowShift}
+          {singleEntry}
           isEditing={editingId === item.id}
           isDraggable={!readOnly && !!sectionKey && !!dragGroup}
           {withDate}
@@ -1089,8 +1174,13 @@
 
   {#if confirmDeleteId}
     {@const target = items.find((i) => i.id === confirmDeleteId)}
-    <div class="modal-overlay" role="presentation">
-      <div class="modal" role="dialog" aria-modal="true" tabindex="-1">
+    <div
+      class="modal-overlay"
+      role="presentation"
+      use:portalToBody
+      onclick={(e) => { if (e.target === e.currentTarget) cancelDelete(); }}
+    >
+      <div class="modal" role="dialog" aria-modal="true" tabindex="-1" use:modalDialog={cancelDelete}>
         <span class="modal-icon">🗑️</span>
         <h4 class="modal-title">{t("expense.deleteTitle")}</h4>
         <p class="modal-text">
@@ -1113,8 +1203,13 @@
   {/if}
 
   {#if pendingChange}
-    <div class="modal-overlay" role="presentation">
-      <div class="modal" role="dialog" aria-modal="true" tabindex="-1">
+    <div
+      class="modal-overlay"
+      role="presentation"
+      use:portalToBody
+      onclick={(e) => { if (e.target === e.currentTarget) cancelPending(); }}
+    >
+      <div class="modal" role="dialog" aria-modal="true" tabindex="-1" use:modalDialog={cancelPending}>
         <span class="modal-icon">⚠️</span>
         <h4 class="modal-title">{t("expense.inactiveTitle")}</h4>
         <p class="modal-text">{t("expense.inactiveText")}</p>

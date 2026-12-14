@@ -50,9 +50,11 @@ export async function ensureAuthSession(): Promise<string | null> {
   }
 }
 
-/** Verify the keyword and start an anonymous Firebase session. */
-export async function login(keyword: string): Promise<boolean> {
-  if (keyword.trim().toLowerCase() !== KEYWORD) return false;
+export type LoginResult = "ok" | "invalid-keyword" | "auth-failed";
+
+/** Verify the keyword and start an anonymous Firebase session, distinguishing auth failures. */
+export async function loginWithStatus(keyword: string): Promise<LoginResult> {
+  if (keyword.trim().toLowerCase() !== KEYWORD) return "invalid-keyword";
   try {
     await signInAnonymously(auth);
     await logActivity({
@@ -62,7 +64,7 @@ export async function login(keyword: string): Promise<boolean> {
       detail: "Anonymous sign-in"
     });
     grantKeyword();
-    return true;
+    return "ok";
   } catch (error) {
     console.error("Anonymous sign-in failed:", error);
     await logActivity({
@@ -72,22 +74,41 @@ export async function login(keyword: string): Promise<boolean> {
       detail: "Anonymous sign-in",
       error
     });
-    return false;
+    return "auth-failed";
   }
+}
+
+/** Verify the keyword and start an anonymous Firebase session. */
+export async function login(keyword: string): Promise<boolean> {
+  return (await loginWithStatus(keyword)) === "ok";
 }
 
 /** Sign out of Firebase and clear the keyword gate. */
 export async function logout(): Promise<void> {
   const uid = auth.currentUser?.uid ?? null;
   revokeKeyword();
+  let actorRecipient: "husband" | "wife" | null = null;
   try {
     // Clean up device registration and log while the session is still alive: Firestore writes need auth.
-    await clearNotificationRegistration(uid);
-    await logActivity({ action: "auth.logout", outcome: "success", editorUid: uid, detail: "Signed out" });
+    actorRecipient = await clearNotificationRegistration(uid);
+    await logActivity({
+      action: "auth.logout",
+      outcome: "success",
+      editorUid: uid,
+      editorRecipient: actorRecipient,
+      detail: "Signed out"
+    });
     await auth.signOut();
   } catch (error) {
     console.error("Sign-out failed:", error);
-    await logActivity({ action: "auth.logout", outcome: "error", editorUid: uid, detail: "Signed out", error });
+    await logActivity({
+      action: "auth.logout",
+      outcome: "error",
+      editorUid: uid,
+      editorRecipient: actorRecipient,
+      detail: "Signed out",
+      error
+    });
     throw error;
   }
 }

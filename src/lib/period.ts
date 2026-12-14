@@ -216,10 +216,12 @@ export function allMonthsTo(end: string, thisYear: number): string[] {
 }
 
 /**
- * Every period id the dashboard lists for `now`, oldest first: the months of
- * the earliest relevant year through `latestPeriodId`. The dashboard renders
- * exactly this set, so it lives here to keep both in step.
+ * Every period id the dashboard lists for `now`, oldest first: from the start
+ * of the active period's year (or `now`'s year) through `latestPeriodId`.
+ * Using the active period's year keeps the still-active December period listed
+ * between Jan 21 and Jan 24 when `latestPeriodId` already rolled to `YYYY-01`.
  */
 export function listedPeriodIds(now: Date = new Date()): string[] {
-  return allMonthsTo(latestPeriodId(now), now.getFullYear());
+  const activeYear = Number(currentPeriodId(now).slice(0, 4));
+  return allMonthsTo(latestPeriodId(now), Math.min(now.getFullYear(), activeYear));
 }

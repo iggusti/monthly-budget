@@ -13,7 +13,7 @@
 import { onAuthStateChanged } from "firebase/auth";
 import { auth, DEVICES_COLLECTION, getFirestoreApi } from "./firebase";
 import { logActivity } from "./activity";
-import { network } from "./offline.svelte";
+import { awaitWriteOrOfflineQueue } from "./offline.svelte";
 
 export const PUSH_NOTIFICATIONS_ENABLED = true;
 
@@ -81,27 +81,42 @@ export async function enableNotifications(recipient: Recipient, lang: string): P
     if (!uid) throw new Error("not-signed-in");
 
     const { db, doc, setDoc, serverTimestamp } = await getFirestoreApi();
-    await setDoc(
-      doc(db, DEVICES_COLLECTION, uid),
-      {
-        uid,
-        recipient,
-        lang: normalizeLang(lang),
-        enabled: true,
-        platform: "web",
-        updatedAt: serverTimestamp()
-      },
-      { merge: true }
+    await awaitWriteOrOfflineQueue(
+      setDoc(
+        doc(db, DEVICES_COLLECTION, uid),
+        {
+          uid,
+          recipient,
+          lang: normalizeLang(lang),
+          enabled: true,
+          platform: "web",
+          updatedAt: serverTimestamp()
+        },
+        { merge: true }
+      )
     );
 
     localStorage.setItem(ENABLED_KEY, "true");
     localStorage.setItem(RECIPIENT_KEY, recipient);
     notify.recipient = recipient;
     notify.status = "enabled";
-    await logActivity({ action: "notify.enable", outcome: "success", editorUid: uid, detail: recipient });
+    await logActivity({
+      action: "notify.enable",
+      outcome: "success",
+      editorUid: uid,
+      editorRecipient: recipient,
+      detail: recipient
+    });
   } catch (error) {
     console.error("Failed to enable notifications:", error);
-    await logActivity({ action: "notify.enable", outcome: "error", editorUid: uid, detail: recipient, error });
+    await logActivity({
+      action: "notify.enable",
+      outcome: "error",
+      editorUid: uid,
+      editorRecipient: recipient,
+      detail: recipient,
+      error
+    });
     refreshStatus();
     notify.message = "error";
   } finally {
@@ -109,11 +124,20 @@ export async function enableNotifications(recipient: Recipient, lang: string): P
   }
 }
 
+/** Read the stored recipient when notifications are currently enabled on this browser. */
+function registeredRecipient(): Recipient | null {
+  if (typeof window === "undefined") return null;
+  if (localStorage.getItem(ENABLED_KEY) !== "true") return null;
+  const stored = localStorage.getItem(RECIPIENT_KEY);
+  return stored === "husband" || stored === "wife" ? stored : null;
+}
+
 /** Unregister this browser from the device list. */
 export async function disableNotifications(): Promise<void> {
   notify.busy = true;
   notify.message = null;
   let uid: string | null = null;
+  const actorRecipient = registeredRecipient();
   try {
     localStorage.removeItem(ENABLED_KEY);
     localStorage.removeItem(RECIPIENT_KEY);
@@ -121,14 +145,27 @@ export async function disableNotifications(): Promise<void> {
     uid = await waitForUid();
     if (!uid) throw new Error("not-signed-in");
     const { db, doc, deleteDoc } = await getFirestoreApi();
-    await deleteDoc(doc(db, DEVICES_COLLECTION, uid));
+    await awaitWriteOrOfflineQueue(deleteDoc(doc(db, DEVICES_COLLECTION, uid)));
 
-    await logActivity({ action: "notify.disable", outcome: "success", editorUid: uid, detail: "device" });
+    await logActivity({
+      action: "notify.disable",
+      outcome: "success",
+      editorUid: uid,
+      editorRecipient: actorRecipient,
+      detail: "device"
+    });
     notify.status = "default";
     notify.message = "disabled";
   } catch (error) {
     console.error("Failed to disable notifications:", error);
-    await logActivity({ action: "notify.disable", outcome: "error", editorUid: uid, detail: "device", error });
+    await logActivity({
+      action: "notify.disable",
+      outcome: "error",
+      editorUid: uid,
+      editorRecipient: actorRecipient,
+      detail: "device",
+      error
+    });
     refreshStatus();
     notify.message = "error";
   } finally {
@@ -137,27 +174,22 @@ export async function disableNotifications(): Promise<void> {
 }
 
 /** Remove this browser's device entry and local flags on sign-out so no orphan uid stays registered. */
-export async function clearNotificationRegistration(uid: string | null): Promise<void> {
+export async function clearNotificationRegistration(uid: string | null): Promise<Recipient | null> {
+  const actorRecipient = registeredRecipient();
   if (typeof window !== "undefined") {
     localStorage.removeItem(ENABLED_KEY);
     localStorage.removeItem(RECIPIENT_KEY);
   }
   notify.status = "default";
   notify.message = null;
-  if (!uid) return;
+  if (!uid) return actorRecipient;
   try {
     const { db, doc, deleteDoc } = await getFirestoreApi();
-    const writePromise = deleteDoc(doc(db, DEVICES_COLLECTION, uid));
-    if (!network.online) {
-      void writePromise.catch((error) => {
-        console.error("Deferred device unregister failed:", error);
-      });
-      return;
-    }
-    await writePromise;
+    await awaitWriteOrOfflineQueue(deleteDoc(doc(db, DEVICES_COLLECTION, uid)));
   } catch (error) {
     console.error("Failed to clear device registration on sign-out:", error);
   }
+  return actorRecipient;
 }
 
 /**
@@ -189,12 +221,15 @@ export async function initNotifications(lang: string): Promise<boolean> {
       localStorage.setItem(RECIPIENT_KEY, notify.recipient);
 
       if (data.lang !== normalizeLang(lang)) {
-        await setDoc(ref, { lang: normalizeLang(lang), updatedAt: serverTimestamp() }, { merge: true });
+        await awaitWriteOrOfflineQueue(
+          setDoc(ref, { lang: normalizeLang(lang), updatedAt: serverTimestamp() }, { merge: true })
+        );
         await logActivity({
           action: "notify.language",
           outcome: "success",
           detail: normalizeLang(lang),
-          editorUid: uid
+          editorUid: uid,
+          editorRecipient: notify.recipient
         });
       }
       return true;

@@ -391,6 +391,33 @@ describe("delivery safety", () => {
 });
 
 
+describe("activity recipient fallback", () => {
+  it("attributes activity cards using editorRecipient after the actor's device is deleted", () => {
+    const sends = plannedSends({
+      before: null,
+      after: null,
+      monthId: "activity",
+      editorUid: "deleted-uid",
+      devices: [
+        { uid: "u1-other", recipient: "husband", lang: "en", enabled: true },
+        { uid: "u2", recipient: "wife", lang: "id", enabled: true }
+      ],
+      env,
+      job: {
+        kind: "activity",
+        action: "auth.logout",
+        outcome: "success",
+        detail: "Signed out",
+        editorUid: "deleted-uid",
+        editorRecipient: "husband"
+      }
+    });
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({ recipient: "wife", lang: "id", chatId: "222" });
+    expect(sends[0].message.text).toContain("dari suami");
+  });
+});
+
 describe("isPrunableJob", () => {
   const now = Date.parse("2026-12-01T00:00:00.000Z");
 

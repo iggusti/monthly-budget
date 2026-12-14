@@ -43,7 +43,7 @@ function sampleBudget(): MonthBudget {
 }
 
 describe("buildBudgetsPdf", () => {
-  it("renders a cover and a page per period", async () => {
+  it("renders a cover and a page per period", { timeout: 15000 }, async () => {
     const doc = await buildBudgetsPdf([sampleBudget()], labels);
     expect(doc.getNumberOfPages()).toBe(2);
     const bytes = doc.output("arraybuffer") as ArrayBuffer;

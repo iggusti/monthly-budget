@@ -9,6 +9,7 @@
     checkboxesDisabled?: boolean;
     readOnly?: boolean;
     noRowShift?: boolean;
+    singleEntry?: boolean;
     isEditing?: boolean;
     isDraggable?: boolean;
     withDate?: boolean;
@@ -27,6 +28,7 @@
     checkboxesDisabled = false,
     readOnly = false,
     noRowShift = false,
+    singleEntry = false,
     isEditing = false,
     isDraggable = false,
     withDate = false,
@@ -94,7 +96,9 @@
           <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
         </svg>
       </button>
-      <button class="icon-btn danger" title={t("expense.delete")} aria-label={t("expense.delete")} onclick={onAskRemove}>✕</button>
+      {#if !singleEntry}
+        <button class="icon-btn danger" title={t("expense.delete")} aria-label={t("expense.delete")} onclick={onAskRemove}>✕</button>
+      {/if}
     {/if}
   </span>
 </li>

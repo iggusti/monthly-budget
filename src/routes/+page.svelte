@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { fade, fly } from "svelte/transition";
   import { MOTION, motionFade, motionFly, prefersReducedMotion } from "#lib/motion";
   import {
     subscribeAllBudgets,
     fetchBudget,
+    createBudgetIfMissing,
     saveBudget,
     mutateBudget,
     deleteBudget
@@ -101,16 +102,29 @@
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
     const timer = setInterval(() => (now = new Date()), 60_000);
-    subscribeAllBudgets((next) => {
-      if (disposed) return;
-      budgets = next;
-      loading = false;
-    })
+    subscribeAllBudgets(
+      (next) => {
+        if (disposed) return;
+        budgets = next;
+        loading = false;
+      },
+      () => {
+        if (disposed) return;
+        loading = false;
+        toastError(t("toast.loadFailed"));
+      }
+    )
       .then((stop) => {
         if (disposed) stop();
         else unsubscribe = stop;
       })
-      .catch((error) => console.error("Failed to subscribe to budgets:", error));
+      .catch((error) => {
+        console.error("Failed to subscribe to budgets:", error);
+        if (!disposed) {
+          loading = false;
+          toastError(t("toast.loadFailed"));
+        }
+      });
 
     return () => {
       disposed = true;
@@ -121,7 +135,9 @@
 
   let now = $state(new Date());
   const currentMonthId = $derived(currentPeriodId(now));
-  const orderedMonths = $derived(listedPeriodIds(now).reverse());
+  const orderedMonths = $derived(
+    [...new Set([...listedPeriodIds(now), ...budgets.map((b) => b.id)])].sort().reverse()
+  );
 
   let monthsGridEl = $state<HTMLDivElement | null>(null);
   let monthColumns = $state(3);
@@ -203,9 +219,13 @@
     searchActive ? searchResults.map((result) => result.id) : visibleMonths
   );
 
+  const searchCriteriaKey = $derived(JSON.stringify({ q: searchQuery, filters }));
   $effect(() => {
-    if (searchActive && searchResults.length > 0) {
-      const target = document.getElementById(`month-${searchResults[0].id}`);
+    void searchCriteriaKey;
+    const active = untrack(() => searchActive);
+    const results = untrack(() => searchResults);
+    if (active && results.length > 0) {
+      const target = document.getElementById(`month-${results[0].id}`);
       if (target) {
         target.scrollIntoView({
           behavior: prefersReducedMotion() ? "auto" : "smooth",
@@ -274,11 +294,14 @@
     }
     busy = true;
     try {
-      const prev = await fetchBudget(previousMonthId(id));
-      const budget = createBudgetFromPrevious(id, prev);
-      await saveBudget(budget);
-      budgets = [...budgets, budget].sort((a, b) => b.id.localeCompare(a.id));
-      toastSuccess(t("toast.created"));
+      const { budget, created } = await createBudgetIfMissing(id, async () => {
+        const prev = await fetchBudget(previousMonthId(id));
+        return createBudgetFromPrevious(id, prev);
+      });
+      if (!usedIds.has(budget.id)) {
+        budgets = [...budgets, budget].sort((a, b) => b.id.localeCompare(a.id));
+      }
+      if (created) toastSuccess(t("toast.created"));
       await goto(`/month/${budget.id}`);
     } catch (error) {
       console.error("Failed to create month:", error);
@@ -351,6 +374,10 @@
         date: t("expense.date"),
         noItems: t("backup.pdfNoItems"),
         page: t("backup.pdfPage"),
+        locale,
+        status: t("backup.pdfStatus"),
+        paid: t("backup.pdfPaid"),
+        unpaid: t("backup.pdfUnpaid"),
         sections: [
           t("month.section1"),
           t("month.section2"),
@@ -717,7 +744,7 @@
       <div class="empty-state" in:fade={motionFade(MOTION.base)}>
         <span class="empty-icon">⌕</span>
         <h3>{t("dashboard.searchEmpty")}</h3>
-        <p>“{searchQuery}”</p>
+        <p>{searchQuery.trim() ? `“${searchQuery}”` : t("dashboard.filterEmptyHint")}</p>
       </div>
     {/if}
   {/if}

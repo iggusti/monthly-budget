@@ -77,7 +77,7 @@
       </button>
       <button
         class="backup-btn"
-        onclick={() => onDownload(toBudgetsCsv(budgets), "csv", "text/csv;charset=utf-8")}
+        onclick={() => onDownload(`\uFEFF${toBudgetsCsv(budgets)}`, "csv", "text/csv;charset=utf-8")}
         disabled={budgets.length === 0}
       >
         <BackupIcon name="csv" />

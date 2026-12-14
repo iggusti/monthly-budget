@@ -8,7 +8,7 @@
  */
 
 import { auth, NOTIFICATIONS_COLLECTION, getFirestoreApi } from "./firebase";
-import { network } from "./offline.svelte";
+import { awaitWriteOrOfflineQueue } from "./offline.svelte";
 
 export type ActivityAction =
   | "budget.save"
@@ -28,6 +28,7 @@ export async function logActivity(input: {
   detail?: string;
   monthId?: string | null;
   editorUid?: string | null;
+  editorRecipient?: "husband" | "wife" | null;
   error?: unknown;
 }): Promise<void> {
   try {
@@ -44,18 +45,13 @@ export async function logActivity(input: {
       detail: input.detail || "",
       monthId: input.monthId || null,
       editorUid: input.editorUid ?? auth.currentUser?.uid ?? null,
+      ...(input.editorRecipient ? { editorRecipient: input.editorRecipient } : {}),
       error: input.error ? String(input.error).slice(0, 300) : null,
       createdAt: new Date().toISOString(),
       status: "pending",
       attempts: 0
     });
-    if (!network.online) {
-      void writePromise.catch((error) => {
-        console.error("Deferred offline activity log failed:", error);
-      });
-      return;
-    }
-    await writePromise;
+    await awaitWriteOrOfflineQueue(writePromise);
   } catch (error) {
     console.error("Failed to queue activity notification:", error);
   }
