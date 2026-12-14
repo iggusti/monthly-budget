@@ -207,32 +207,39 @@
       </div>
     </div>
 
-    <div class="charts-grid">
-      <div class="bar-chart" class:mobile-hidden={mobileChart !== "income"} class:tab-switched={hasSwitchedTab}>
+    {#snippet barChartPanel(
+      kind: "income" | "expense",
+      title: string,
+      total: number,
+      ariaLabel: string,
+      bars: ChartBar[],
+      max: number
+    )}
+      <div class="bar-chart" class:mobile-hidden={mobileChart !== kind} class:tab-switched={hasSwitchedTab}>
         <div class="bar-chart-head">
-          <span class="bar-chart-title">{t("month.chartIncomeTitle")}</span>
-          <span class="bar-chart-total">{formatCurrency(totalIncome)}</span>
+          <span class="bar-chart-title">{title}</span>
+          <span class="bar-chart-total">{formatCurrency(total)}</span>
         </div>
-        <div class="bar-chart-plot" aria-label={t("month.chartIncomeAria")}>
-          {#each incomeBars as bar, i (bar.key)}
+        <div class="bar-chart-plot" aria-label={ariaLabel}>
+          {#each bars as bar, i (bar.key)}
             <div
               class="bar-col"
-              class:combined={bar.combined}
+              class:combined={kind === "income" && bar.combined}
               style:--bar-index={i}
               role="button"
               tabindex="0"
-              aria-pressed={activeBars.income === `income-${i}`}
+              aria-pressed={activeBars[kind] === `${kind}-${i}`}
               aria-label={`${bar.label}: ${t("common.husband")} ${formatCurrency(bar.husband)}, ${t("common.wife")} ${formatCurrency(bar.wife)}, ${t("common.total")} ${formatCurrency(bar.total)}`}
-              onclick={() => toggleBar("income", `income-${i}`)}
+              onclick={() => toggleBar(kind, `${kind}-${i}`)}
               onkeydown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  toggleBar("income", `income-${i}`);
+                  toggleBar(kind, `${kind}-${i}`);
                 }
               }}
             >
               <div class="bar-col-track">
-                <div class="bar-stack" style:height={`${(bar.total / incomeMax) * 100}%`}>
+                <div class="bar-stack" style:height={`${(bar.total / max) * 100}%`}>
                   <span class="bar-value">{isNarrow ? formatCompactIDR(bar.total) : formatCurrency(bar.total)}</span>
                   <div class="bar-fill">
                     <div class="bar-seg blue" style:height={`${bar.total ? (bar.husband / bar.total) * 100 : 0}%`} title={`${t("common.husband")}: ${formatCurrency(bar.husband)}`}>
@@ -252,8 +259,12 @@
           {/each}
         </div>
         <div class="bar-chart-labels">
-          {#each incomeBars as bar, i (bar.key)}
-            <span class="bar-label" class:combined={bar.combined} style:--bar-index={i}>{bar.label}</span>
+          {#each bars as bar, i (bar.key)}
+            <span
+              class="bar-label"
+              class:combined={bar.combined || bar.key === "allTotal" || bar.key === "fixedSalary"}
+              style:--bar-index={i}
+            >{bar.label}</span>
           {/each}
         </div>
         <div class="bar-legend animate-stagger">
@@ -261,59 +272,11 @@
           <span class="legend-chip"><span class="legend-dot rose"></span>{t("common.wife")}</span>
         </div>
       </div>
+    {/snippet}
 
-      <div class="bar-chart" class:mobile-hidden={mobileChart !== "expense"} class:tab-switched={hasSwitchedTab}>
-        <div class="bar-chart-head">
-          <span class="bar-chart-title">{t("month.chartExpenseTitle")}</span>
-          <span class="bar-chart-total">{formatCurrency(totalExpense)}</span>
-        </div>
-        <div class="bar-chart-plot" aria-label={t("month.chartExpenseAria")}>
-          {#each expenseBars as bar, i (bar.key)}
-            <div
-              class="bar-col"
-              style:--bar-index={i}
-              role="button"
-              tabindex="0"
-              aria-pressed={activeBars.expense === `expense-${i}`}
-              aria-label={`${bar.label}: ${t("common.husband")} ${formatCurrency(bar.husband)}, ${t("common.wife")} ${formatCurrency(bar.wife)}, ${t("common.total")} ${formatCurrency(bar.total)}`}
-              onclick={() => toggleBar("expense", `expense-${i}`)}
-              onkeydown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  toggleBar("expense", `expense-${i}`);
-                }
-              }}
-            >
-              <div class="bar-col-track">
-                <div class="bar-stack" style:height={`${(bar.total / expenseMax) * 100}%`}>
-                  <span class="bar-value">{isNarrow ? formatCompactIDR(bar.total) : formatCurrency(bar.total)}</span>
-                  <div class="bar-fill">
-                    <div class="bar-seg blue" style:height={`${bar.total ? (bar.husband / bar.total) * 100 : 0}%`} title={`${t("common.husband")}: ${formatCurrency(bar.husband)}`}>
-                      {#if bar.husband > 0 && bar.wife > 0}
-                        <span class="bar-seg-value">{formatInBarIDR(bar.husband)}</span>
-                      {/if}
-                    </div>
-                    <div class="bar-seg rose" style:height={`${bar.total ? (bar.wife / bar.total) * 100 : 0}%`} title={`${t("common.wife")}: ${formatCurrency(bar.wife)}`}>
-                      {#if bar.husband > 0 && bar.wife > 0}
-                        <span class="bar-seg-value">{formatInBarIDR(bar.wife)}</span>
-                      {/if}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          {/each}
-        </div>
-        <div class="bar-chart-labels">
-          {#each expenseBars as bar, i (bar.key)}
-            <span class="bar-label" class:combined={bar.key === "allTotal" || bar.key === "fixedSalary"} style:--bar-index={i}>{bar.label}</span>
-          {/each}
-        </div>
-        <div class="bar-legend animate-stagger">
-          <span class="legend-chip"><span class="legend-dot blue"></span>{t("common.husband")}</span>
-          <span class="legend-chip"><span class="legend-dot rose"></span>{t("common.wife")}</span>
-        </div>
-      </div>
+    <div class="charts-grid">
+      {@render barChartPanel("income", t("month.chartIncomeTitle"), totalIncome, t("month.chartIncomeAria"), incomeBars, incomeMax)}
+      {@render barChartPanel("expense", t("month.chartExpenseTitle"), totalExpense, t("month.chartExpenseAria"), expenseBars, expenseMax)}
     </div>
 
     <div class="sr-only">

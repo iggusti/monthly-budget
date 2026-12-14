@@ -178,7 +178,9 @@
   }
 
   function unregisterSection(key: string | undefined) {
-    if (key) sectionRegistry.delete(key);
+    if (!key) return;
+    sectionRegistry.delete(key);
+    if (dragState.active && dragState.fromKey === key) cleanupDrag();
   }
 </script>
 
@@ -189,17 +191,19 @@
     formatCurrency,
     makeId,
     todayISO,
-    toISODate,
-    parseISODate,
-    daysBetween,
     type ExpenseItem
   } from "#lib/types";
+  import { isDateWithin } from "#lib/period";
   import {
-    isDateWithin,
-    periodDateCeiling,
-    periodDateRange,
-    periodQuickDates
-  } from "#lib/period";
+    buildQuickDateOptions,
+    formatAmountInput,
+    formatFullDate as formatDateLabel,
+    parseAmountInput,
+    relativeDateLabel,
+    resolvePeriodBounds,
+    shortDate as formatShortDate
+  } from "#lib/expense-form";
+  import { keyboardInset, modalDialog, portalToBody } from "#lib/actions";
   import { t, lang } from "#lib/i18n.svelte";
   import {
     allExpensesChecked,
@@ -212,6 +216,7 @@
     isMethodBase,
     joinMethod,
     methodBaseFromLabel,
+    methodBaseOptions as buildMethodBaseOptions,
     parseMethod
   } from "#lib/expense-methods";
   import { matchesQuery } from "#lib/search";
@@ -357,72 +362,33 @@
 
   // ── Date helpers ──────────────────────────────────────────────────────────
 
-  function dateLocale(): string {
-    return lang.value === "id" ? "id-ID" : "en-US";
-  }
+  const locale = $derived(lang.value === "id" ? "id-ID" : "en-US");
+  const dateCopy = $derived({
+    noDate: t("expense.noDate"),
+    today: t("expense.dateToday"),
+    yesterday: t("expense.dateYesterday"),
+    daysAgo: (n: number) => t("expense.daysAgo", { n })
+  });
 
   function formatFullDate(value: string | undefined): string {
-    const date = parseISODate(value);
-    if (!date) return "";
-    return date.toLocaleDateString(dateLocale(), {
-      weekday: "short",
-      day: "numeric",
-      month: "short",
-      year: "numeric"
-    });
+    return formatDateLabel(value, locale);
   }
 
   function shortDate(value: string): string {
-    const date = parseISODate(value);
-    if (!date) return value;
-    return date.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" });
+    return formatShortDate(value, locale);
   }
 
   function relativeLabel(value: string | undefined): string {
-    const date = parseISODate(value);
-    if (!date) return t("expense.noDate");
-    const diff = daysBetween(date, new Date());
-    if (diff === 0) return t("expense.dateToday");
-    if (diff === 1) return t("expense.dateYesterday");
-    if (diff > 1) return t("expense.daysAgo", { n: diff });
-    return formatFullDate(value);
+    return relativeDateLabel(value, locale, dateCopy);
   }
 
-  const periodRange = $derived(
-    periodStart && periodEnd
-      ? { start: periodStart, end: periodEnd }
-      : periodId
-        ? periodDateRange(periodId)
-        : null
-  );
-  const today = $derived(todayISO());
-  const dateFloor = $derived(periodRange?.start ?? toISODate(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() - 3)));
-  const dateCeiling = $derived(
-    periodRange && periodId
-      ? periodDateCeiling(periodId, new Date(), periodRange)
-      : periodId
-        ? periodDateCeiling(periodId)
-        : today
-  );
-  const isPastPeriod = $derived(periodRange ? periodRange.end < today : false);
+  const bounds = $derived(resolvePeriodBounds(periodId, periodStart, periodEnd));
+  const dateFloor = $derived(bounds.dateFloor);
+  const dateCeiling = $derived(bounds.dateCeiling);
+  const isPastPeriod = $derived(bounds.isPastPeriod);
 
-  const quickDates = $derived(
-    periodRange && periodId
-      ? periodQuickDates(periodId, new Date(), 4, periodRange)
-      : periodId
-        ? periodQuickDates(periodId)
-        : []
-  );
-  const dateOptions = $derived.by<DateOption[]>(() =>
-    quickDates.map((value, offset) => ({
-      value,
-      relative: offset === 0
-        ? t("expense.dateToday")
-        : offset === 1
-          ? t("expense.dateYesterday")
-          : t("expense.daysAgo", { n: offset }),
-      detail: formatFullDate(value)
-    }))
+  const dateOptions = $derived<DateOption[]>(
+    buildQuickDateOptions(periodId, bounds.periodRange, locale, dateCopy)
   );
 
   const todayValue = $derived(dateOptions[0]?.value ?? todayISO());
@@ -445,17 +411,6 @@
 
   // ── Amount input: thousands-separated text, digits only ───────────────────
 
-  function formatAmountInput(value: number | string): string {
-    const digits = String(value ?? "").replace(/\D/g, "");
-    if (!digits) return "";
-    return Number(digits).toLocaleString("id-ID");
-  }
-
-  function parseAmountInput(value: string): number {
-    const digits = String(value ?? "").replace(/\D/g, "");
-    return digits ? Number(digits) : 0;
-  }
-
   let amountInput = $state("");
 
   function onAmountInput(e: Event) {
@@ -467,11 +422,7 @@
 
   // ── Payment method: preset base + optional bank / e-wallet ────────────────
 
-  const methodBaseOptions = $derived([
-    { value: "qris", label: t("expense.methodQris") },
-    { value: "transfer", label: t("expense.methodTransfer") },
-    { value: "cash", label: t("expense.methodCash") }
-  ]);
+  const methodBaseOptions = $derived(buildMethodBaseOptions(t));
 
   let methodBase = $state("");
   let methodChannel = $state("");
@@ -650,12 +601,6 @@
   const TOPBAR_INSET = 68;
   let watchingKeyboard = false;
   let editorResize: ResizeObserver | null = null;
-
-  function keyboardInset(): number {
-    const viewport = window.visualViewport;
-    if (!viewport) return 0;
-    return Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
-  }
 
   function revealAboveKeyboard() {
     const viewport = window.visualViewport;
@@ -916,52 +861,6 @@
 
   function cancelDelete() {
     confirmDeleteId = null;
-  }
-
-  function portalToBody(node: HTMLElement) {
-    if (typeof document === "undefined") return {};
-    document.body.appendChild(node);
-    return {
-      destroy() {
-        node.remove();
-      }
-    };
-  }
-
-  function modalDialog(node: HTMLElement, onEscape: () => void) {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const firstBtn = node.querySelector<HTMLElement>("button, [tabindex]");
-    (firstBtn ?? node).focus({ preventScroll: true });
-
-    const handleKeydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onEscape();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const focusable = [...node.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      )];
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    node.addEventListener("keydown", handleKeydown);
-    return {
-      destroy() {
-        node.removeEventListener("keydown", handleKeydown);
-        previous?.focus({ preventScroll: true });
-      }
-    };
   }
 
   function toggleCheck(id: string, event: Event) {

@@ -22,6 +22,24 @@ export type ActivityAction =
 
 export type ActivityOutcome = "success" | "error";
 
+/** Append a pending job document to `notification-outbox` (offline-safe). */
+export async function writeOutboxJob(prefix: string, fields: Record<string, unknown>): Promise<void> {
+  const { db, doc, setDoc } = await getFirestoreApi();
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2);
+  const id = `${prefix}-${Date.now()}-${random}`;
+  await awaitWriteOrOfflineQueue(
+    setDoc(doc(db, NOTIFICATIONS_COLLECTION, id), {
+      ...fields,
+      createdAt: new Date().toISOString(),
+      status: "pending",
+      attempts: 0
+    })
+  );
+}
+
 export async function logActivity(input: {
   action: ActivityAction;
   outcome: ActivityOutcome;
@@ -32,13 +50,7 @@ export async function logActivity(input: {
   error?: unknown;
 }): Promise<void> {
   try {
-    const { db, doc, setDoc } = await getFirestoreApi();
-    const random =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : Math.random().toString(36).slice(2);
-    const id = `${input.monthId || "activity"}-${Date.now()}-${random}`;
-    const writePromise = setDoc(doc(db, NOTIFICATIONS_COLLECTION, id), {
+    await writeOutboxJob(input.monthId || "activity", {
       kind: "activity",
       action: input.action,
       outcome: input.outcome,
@@ -46,12 +58,8 @@ export async function logActivity(input: {
       monthId: input.monthId || null,
       editorUid: input.editorUid ?? auth.currentUser?.uid ?? null,
       ...(input.editorRecipient ? { editorRecipient: input.editorRecipient } : {}),
-      error: input.error ? String(input.error).slice(0, 300) : null,
-      createdAt: new Date().toISOString(),
-      status: "pending",
-      attempts: 0
+      error: input.error ? String(input.error).slice(0, 300) : null
     });
-    await awaitWriteOrOfflineQueue(writePromise);
   } catch (error) {
     console.error("Failed to queue activity notification:", error);
   }

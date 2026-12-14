@@ -42,7 +42,7 @@
     sectionMatchesFilters,
     type SearchFilters
   } from "#lib/search";
-  import { METHOD_CHANNELS_BANK, METHOD_CHANNELS_EWALLET } from "#lib/expense-methods";
+  import { METHOD_CHANNELS_BANK, METHOD_CHANNELS_EWALLET, methodBaseOptions } from "#lib/expense-methods";
   import { monthPageSize } from "#lib/month-grid";
   import { equalSplitCardKind, isPeriodStartDay } from "#lib/equal-split";
   import { t, lang } from "#lib/i18n.svelte";
@@ -66,11 +66,7 @@
   let exportingPdf = $state(false);
   let restorePreview = $state<RestorePreviewState | null>(null);
 
-  const methodOptions = $derived([
-    { value: "qris", label: t("expense.methodQris") },
-    { value: "transfer", label: t("expense.methodTransfer") },
-    { value: "cash", label: t("expense.methodCash") }
-  ]);
+  const methodOptions = $derived(methodBaseOptions(t));
 
   function clearFilters(): void {
     filters = { ...EMPTY_FILTERS };

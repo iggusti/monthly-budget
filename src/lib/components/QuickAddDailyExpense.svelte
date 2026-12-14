@@ -11,21 +11,22 @@
   import { fade, fly } from "svelte/transition";
   import { MOTION, motionFade, motionSheetIn, motionSheetOut } from "#lib/motion";
   import {
-    daysBetween,
     makeId,
-    parseISODate,
     todayISO,
-    toISODate,
     type DailyExpense,
     type DailySectionKey
   } from "#lib/types";
-  import { channelsFor, DAILY_METHOD_DEFAULTS, joinMethod } from "#lib/expense-methods";
+  import { channelsFor, DAILY_METHOD_DEFAULTS, joinMethod, methodBaseOptions } from "#lib/expense-methods";
   import {
-    isDateWithin,
-    periodDateCeiling,
-    periodDateRange,
-    periodQuickDates
-  } from "#lib/period";
+    buildQuickDateOptions,
+    formatAmountInput,
+    formatFullDate as formatDateLabel,
+    parseAmountInput,
+    relativeDateLabel,
+    resolvePeriodBounds
+  } from "#lib/expense-form";
+  import { isDateWithin, periodDateCeiling } from "#lib/period";
+  import { keyboardInset } from "#lib/actions";
   import BadgeIcon from "#lib/components/BadgeIcon.svelte";
   import { lang, t } from "#lib/i18n.svelte";
   import { toastError } from "#lib/toast.svelte";
@@ -63,67 +64,31 @@
     { key: "wifeDailyFromSavings", label: `${t("common.wife")} · ${t("common.savings")}`, person: "wife", icon: "savings" }
   ]);
 
-  const methodBases = $derived([
-    { value: "qris", label: t("expense.methodQris") },
-    { value: "transfer", label: t("expense.methodTransfer") },
-    { value: "cash", label: t("expense.methodCash") }
-  ]);
+  const methodBases = $derived(methodBaseOptions(t));
+  const locale = $derived(lang.value === "id" ? "id-ID" : "en-US");
+  const dateCopy = $derived({
+    noDate: t("expense.noDate"),
+    today: t("expense.dateToday"),
+    yesterday: t("expense.dateYesterday"),
+    daysAgo: (n: number) => t("expense.daysAgo", { n })
+  });
 
-  const periodRange = $derived(
-    periodStart && periodEnd
-      ? { start: periodStart, end: periodEnd }
-      : periodId
-        ? periodDateRange(periodId)
-        : null
-  );
-  const today = $derived(todayISO());
-  const dateFloor = $derived(periodRange?.start ?? toISODate(new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() - 3)));
-  const dateCeiling = $derived(
-    periodRange && periodId
-      ? periodDateCeiling(periodId, new Date(), periodRange)
-      : periodId
-        ? periodDateCeiling(periodId)
-        : today
-  );
-  const isPastPeriod = $derived(periodRange ? periodRange.end < today : false);
+  const bounds = $derived(resolvePeriodBounds(periodId, periodStart, periodEnd));
+  const dateFloor = $derived(bounds.dateFloor);
+  const dateCeiling = $derived(bounds.dateCeiling);
+  const isPastPeriod = $derived(bounds.isPastPeriod);
 
   /** Original chip labels, but the list stops at the period's start. */
   const dateOptions = $derived(
-    (periodRange && periodId
-      ? periodQuickDates(periodId, new Date(), 4, periodRange)
-      : periodId
-        ? periodQuickDates(periodId)
-        : [todayISO()]
-    ).map((value, offset) => ({
-      value,
-      relative: offset === 0
-        ? t("expense.dateToday")
-        : offset === 1
-          ? t("expense.dateYesterday")
-          : t("expense.daysAgo", { n: offset })
-    }))
+    buildQuickDateOptions(periodId, bounds.periodRange, locale, dateCopy, new Date(), true)
   );
 
-  /** Date descriptions, worded and formatted like the month page's editor. */
   function formatFullDate(value: string | undefined): string {
-    const date = parseISODate(value);
-    if (!date) return "";
-    return date.toLocaleDateString(lang.value === "id" ? "id-ID" : "en-US", {
-      weekday: "short",
-      day: "numeric",
-      month: "short",
-      year: "numeric"
-    });
+    return formatDateLabel(value, locale);
   }
 
   function relativeLabel(value: string | undefined): string {
-    const date = parseISODate(value);
-    if (!date) return t("expense.noDate");
-    const diff = daysBetween(date, new Date());
-    if (diff === 0) return t("expense.dateToday");
-    if (diff === 1) return t("expense.dateYesterday");
-    if (diff > 1) return t("expense.daysAgo", { n: diff });
-    return formatFullDate(value);
+    return relativeDateLabel(value, locale, dateCopy);
   }
 
   /** The section preselected when the sheet opens (section 5 on the month page). */
@@ -208,7 +173,7 @@
   const channelLabel = $derived(
     methodBase === "cash" ? t("expense.methodChannelBank") : t("expense.methodChannel")
   );
-  const amount = $derived(Number(amountInput.replace(/\D/g, "")) || 0);
+  const amount = $derived(parseAmountInput(amountInput));
 
   const hasName = $derived(name.trim().length > 0);
   const hasAmount = $derived(amount > 0);
@@ -222,8 +187,7 @@
   /** Keep grouped digits in the input while storing a plain number. */
   function onAmountInput(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
-    const digits = input.value.replace(/\D/g, "");
-    amountInput = digits ? Number(digits).toLocaleString("id-ID") : "";
+    amountInput = formatAmountInput(input.value);
     input.value = amountInput;
   }
 
@@ -282,12 +246,6 @@
   // the browser's own reveal runs before the keyboard has animated in.
 
   let dialogEl = $state<HTMLElement | null>(null);
-
-  function keyboardInset(): number {
-    const viewport = window.visualViewport;
-    if (!viewport) return 0;
-    return Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
-  }
 
   function keepFieldVisible() {
     if (!dialogEl) return;

@@ -24,10 +24,12 @@ describe("channelsFor", () => {
   it("offers every bank and e-wallet for QRIS and transfer", () => {
     expect(channelsFor("qris")).toEqual(METHOD_CHANNELS_ALL);
     expect(channelsFor("transfer")).toEqual(METHOD_CHANNELS_ALL);
+    expect(channelsFor("qris")).toContain("LinkAja");
   });
 
   it("offers banks only for a cash withdrawal", () => {
     expect(channelsFor("cash")).toEqual(METHOD_CHANNELS_BANK);
+    expect(channelsFor("cash")).not.toContain("LinkAja");
   });
 
   it("offers nothing for an unknown base", () => {

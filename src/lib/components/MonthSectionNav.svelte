@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fade, fly } from "svelte/transition";
   import { MOTION, motionFade, motionFly } from "#lib/motion";
+  import { portalToBody } from "#lib/actions";
   import { t } from "#lib/i18n.svelte";
   import Skeleton from "#lib/components/Skeleton.svelte";
 
@@ -41,15 +42,6 @@
     onGoNext
   }: Props = $props();
 
-  /** Keep the fixed nav outside the page transition's transformed wrapper. */
-  function portalToBody(node: HTMLElement) {
-    document.body.appendChild(node);
-    return {
-      destroy() {
-        node.remove();
-      }
-    };
-  }
 </script>
 
 <div class="section-nav" use:portalToBody>

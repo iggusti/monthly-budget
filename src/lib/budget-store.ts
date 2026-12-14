@@ -1,13 +1,12 @@
 import {
   auth,
   BUDGET_COLLECTION,
-  NOTIFICATIONS_COLLECTION,
   getFirestoreApi
 } from "./firebase";
 import { ensureAuthSession } from "./auth";
 import { awaitWriteOrOfflineQueue, network } from "./offline.svelte";
 import { normalizeBudget, withExpenseTimestamps, type MonthBudget } from "./types";
-import { logActivity } from "./activity";
+import { logActivity, writeOutboxJob } from "./activity";
 
 export interface SaveBudgetOptions {
   /** Set `false` for multi-month backup restores (logs one summary activity instead). */
@@ -52,24 +51,13 @@ async function enqueueNotification(job: {
   detail?: string;
 }): Promise<void> {
   try {
-    const { db, doc, setDoc } = await getFirestoreApi();
-    const random =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : Math.random().toString(36).slice(2);
-    const id = `${job.monthId}-${Date.now()}-${random}`;
-    await awaitWriteOrOfflineQueue(
-      setDoc(doc(db, NOTIFICATIONS_COLLECTION, id), {
-        ...job,
-        kind: "budget",
-        outcome: "success",
-        action: job.action || "budget.save",
-        detail: job.detail || "",
-        createdAt: new Date().toISOString(),
-        status: "pending",
-        attempts: 0
-      })
-    );
+    await writeOutboxJob(job.monthId, {
+      ...job,
+      kind: "budget",
+      outcome: "success",
+      action: job.action || "budget.save",
+      detail: job.detail || ""
+    });
   } catch (error) {
     console.error("Failed to queue push notification:", error);
     await logActivity({
@@ -81,6 +69,26 @@ async function enqueueNotification(job: {
       error
     });
   }
+}
+
+/** Stamp document metadata and per-line expense timestamps before writing. */
+function stampBudgetPayload(
+  id: string,
+  rawBefore: Record<string, unknown> | null,
+  updated: MonthBudget,
+  uid: string | null,
+  now: Date = new Date()
+): MonthBudget {
+  return withExpenseTimestamps(
+    rawBefore ? normalizeBudget(id, rawBefore as Partial<MonthBudget>) : null,
+    {
+      ...updated,
+      id,
+      updatedAt: now.toISOString(),
+      lastEditBy: uid
+    },
+    now
+  );
 }
 
 /** Normalise query results into budgets, newest first. */
@@ -224,16 +232,7 @@ export async function saveBudget(
       console.error(`Failed to read previous state of budget ${budget.id}:`, error);
     }
 
-    const now = new Date();
-    const payload: MonthBudget = withExpenseTimestamps(
-      before ? normalizeBudget(budget.id, before as Partial<MonthBudget>) : null,
-      {
-        ...budget,
-        updatedAt: now.toISOString(),
-        lastEditBy: uid
-      },
-      now
-    );
+    const payload = stampBudgetPayload(budget.id, before, budget, uid);
     await awaitWriteOrOfflineQueue(setDoc(ref, payload, { merge: true }));
     addCachedMonthId(budget.id);
 
@@ -287,17 +286,7 @@ export async function mutateBudget(
       const rawBefore = snapshot.exists() ? (snapshot.data() as Record<string, unknown>) : null;
       const base = rawBefore ? normalizeBudget(id, rawBefore as Partial<MonthBudget>) : fallbackCurrent;
       const updated = mutator(base);
-      const now = new Date();
-      const stamped = withExpenseTimestamps(
-        rawBefore ? normalizeBudget(id, rawBefore as Partial<MonthBudget>) : null,
-        {
-          ...updated,
-          id,
-          updatedAt: now.toISOString(),
-          lastEditBy: uid
-        },
-        now
-      );
+      const stamped = stampBudgetPayload(id, rawBefore, updated, uid);
       transaction.set(ref, stamped, { merge: true });
       return { before: rawBefore, payload: stamped };
     });
@@ -360,17 +349,7 @@ export async function createBudgetIfMissing(
           created: false
         };
       }
-      const now = new Date();
-      const stamped = withExpenseTimestamps(
-        null,
-        {
-          ...initial,
-          id,
-          updatedAt: now.toISOString(),
-          lastEditBy: uid
-        },
-        now
-      );
+      const stamped = stampBudgetPayload(id, null, initial, uid);
       transaction.set(ref, stamped);
       return { budget: stamped, created: true };
     });

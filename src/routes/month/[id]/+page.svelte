@@ -21,6 +21,7 @@
     type MonthBudget,
     type ExpenseItem,
     type DailyExpense,
+    type DailySectionKey,
     type ExpenseSectionKey
   } from "#lib/types";
   import { isAuthenticated } from "#lib/auth";
@@ -723,43 +724,94 @@
     {/if}
 
     <div class="sections animate-stagger" in:fade={motionFade(MOTION.base, 110)}>
-      {#if !searchActive || matchedSections[0]}
-        <ExpenseSection
-          sectionId="section-1"
-          confirmChanges={!isActiveMonth}
-          readOnly={isLocked}
-          noRowShift
-          singleEntry
-          title={t("month.section1")}
-          sectionIndex={0}
-          highlightedQuery={searchQuery}
-          badge="♂"
-          icon="income"
-          tone="blue"
-          nameLabel={t("month.sourceLabel")}
-          items={visibleItemsPerSection[0]?.items ?? [{ id: "husband-income", name: t("month.husbandIncome"), amount: budget.husbandIncome }]}
-          onChange={(items: ExpenseItem[]) => update("husbandIncome", items[0]?.amount ?? 0)}
-        />
-      {/if}
+      {#snippet incomeSection(
+        matchIdx: number,
+        sectionId: string,
+        titleKey: string,
+        badge: string,
+        tone: "blue" | "rose",
+        field: "husbandIncome" | "wifeIncome",
+        itemId: string,
+        itemNameKey: string,
+        amount: number
+      )}
+        {#if !searchActive || matchedSections[matchIdx]}
+          <ExpenseSection
+            {sectionId}
+            confirmChanges={!isActiveMonth}
+            readOnly={isLocked}
+            noRowShift
+            singleEntry
+            title={t(titleKey)}
+            sectionIndex={matchIdx}
+            highlightedQuery={searchQuery}
+            {badge}
+            icon="income"
+            {tone}
+            nameLabel={t("month.sourceLabel")}
+            items={visibleItemsPerSection[matchIdx]?.items ?? [{ id: itemId, name: t(itemNameKey), amount }]}
+            onChange={(items: ExpenseItem[]) => update(field, items[0]?.amount ?? 0)}
+          />
+        {/if}
+      {/snippet}
 
-      {#if !searchActive || matchedSections[1]}
-        <ExpenseSection
-          sectionId="section-2"
-          confirmChanges={!isActiveMonth}
-          readOnly={isLocked}
-          noRowShift
-          singleEntry
-          title={t("month.section2")}
-          sectionIndex={1}
-          highlightedQuery={searchQuery}
-          badge="♀"
-          icon="income"
-          tone="rose"
-          nameLabel={t("month.sourceLabel")}
-          items={visibleItemsPerSection[1]?.items ?? [{ id: "wife-income", name: t("month.wifeIncome"), amount: budget.wifeIncome }]}
-          onChange={(items: ExpenseItem[]) => update("wifeIncome", items[0]?.amount ?? 0)}
-        />
-      {/if}
+      {#snippet dailySection(opts: {
+        matchIdx: number;
+        sectionId: string;
+        titleKey: string;
+        badge: string;
+        icon: "wallet" | "savings";
+        tone: "blue" | "rose";
+        field: DailySectionKey;
+        sectionKey: string;
+        targetField: DropField;
+        dragGroup: "husband" | "wife";
+        footerLabel: string;
+        footerValue: number;
+        moveLabel: string;
+        footerPlan?: {
+          label: string;
+          value: number;
+          toggle?: { checked: boolean; label: string; hint?: string; onChange: (checked: boolean) => void };
+        };
+        footerNote?: { label: string; value: number };
+        footerPace?: { label: string; overspent?: boolean } | null;
+      })}
+        {#if !searchActive || matchedSections[opts.matchIdx]}
+          <ExpenseSection
+            sectionId={opts.sectionId}
+            confirmChanges={!isActiveMonth}
+            readOnly={isLocked || !canEditDaily}
+            title={t(opts.titleKey)}
+            badge={opts.badge}
+            icon={opts.icon}
+            tone={opts.tone}
+            collapsible
+            items={budget[opts.field]}
+            highlightedQuery={searchQuery}
+            withMethod
+            methodDefault={DAILY_METHOD_DEFAULTS[opts.field]}
+            withDate
+            periodId={monthId}
+            periodStart={activePeriodStart}
+            periodEnd={activePeriodEnd}
+            onChange={(items: ExpenseItem[]) => update(opts.field, toDailyExpenses(items))}
+            onMutate={(m) => mutateSection(opts.field, m)}
+            footerLabel={opts.footerLabel}
+            footerValue={opts.footerValue}
+            footerPlan={opts.footerPlan}
+            footerNote={opts.footerNote}
+            footerPace={opts.footerPace}
+            sectionKey={opts.sectionKey}
+            dragGroup={opts.dragGroup}
+            onExternalDrop={(item, fromKey) => void moveItem(item, fromKey, opts.field)}
+            moveTargets={[{ label: opts.moveLabel, onMove: (item) => moveItem(item, opts.sectionKey, opts.targetField) }]}
+          />
+        {/if}
+      {/snippet}
+
+      {@render incomeSection(0, "section-1", "month.section1", "♂", "blue", "husbandIncome", "husband-income", "month.husbandIncome", budget.husbandIncome)}
+      {@render incomeSection(1, "section-2", "month.section2", "♀", "rose", "wifeIncome", "wife-income", "month.wifeIncome", budget.wifeIncome)}
 
       {#if !searchActive || matchedSections[2]}
         <ExpenseSection
@@ -814,149 +866,88 @@
         />
       {/if}
 
-      {#if !searchActive || matchedSections[4]}
-        <ExpenseSection
-          sectionId="section-5"
-          confirmChanges={!isActiveMonth}
-          readOnly={isLocked || !canEditDaily}
-          title={t("month.section5")}
-          badge="○"
-          icon="wallet"
-          tone="blue"
-          collapsible
-          items={budget.husbandDailyFromSalary}
-          highlightedQuery={searchQuery}
-          withMethod
-          methodDefault={DAILY_METHOD_DEFAULTS.husbandDailyFromSalary}
-          withDate
-          periodId={monthId}
-          periodStart={activePeriodStart}
-          periodEnd={activePeriodEnd}
-          onChange={(items: ExpenseItem[]) => update("husbandDailyFromSalary", toDailyExpenses(items))}
-          onMutate={(m) => mutateSection("husbandDailyFromSalary", m)}
-          footerLabel={t("month.subtotalSalary")}
-          footerValue={totals.husbandDailyFromSalaryTotal}
-          footerPlan={{
-            label: t("month.maxPlanned"),
-            value: husbandSalaryPlan,
-            toggle: showTransferReceived
-              ? {
-                  checked: budget.transferReceived ?? false,
-                  label: t("month.transferReceived"),
-                  hint: budget.transferReceived
-                    ? undefined
-                    : t("month.waitingTransfer", { amount: formatCurrency(pendingWifeToHusbandTransfer) }),
-                  onChange: setTransferReceived
-                }
-              : undefined
-          }}
-          footerNote={{
-            label: t("month.remainingMoney"),
-            value: husbandSalaryRemaining
-          }}
-          footerPace={husbandPaceHint}
-          sectionKey="hs"
-          dragGroup="husband"
-          onExternalDrop={(item, fromKey) => void moveItem(item, fromKey, "husbandDailyFromSalary")}
-          moveTargets={[{ label: `${t("common.husband")} · ${t("common.savings")}`, onMove: (item) => moveItem(item, "hs", "husbandDailyFromSavings") }]}
-        />
-      {/if}
+      {@render dailySection({
+        matchIdx: 4,
+        sectionId: "section-5",
+        titleKey: "month.section5",
+        badge: "○",
+        icon: "wallet",
+        tone: "blue",
+        field: "husbandDailyFromSalary",
+        sectionKey: "hs",
+        targetField: "husbandDailyFromSavings",
+        dragGroup: "husband",
+        footerLabel: t("month.subtotalSalary"),
+        footerValue: totals.husbandDailyFromSalaryTotal,
+        moveLabel: `${t("common.husband")} · ${t("common.savings")}`,
+        footerPlan: {
+          label: t("month.maxPlanned"),
+          value: husbandSalaryPlan,
+          toggle: showTransferReceived
+            ? {
+                checked: budget.transferReceived ?? false,
+                label: t("month.transferReceived"),
+                hint: budget.transferReceived
+                  ? undefined
+                  : t("month.waitingTransfer", { amount: formatCurrency(pendingWifeToHusbandTransfer) }),
+                onChange: setTransferReceived
+              }
+            : undefined
+        },
+        footerNote: { label: t("month.remainingMoney"), value: husbandSalaryRemaining },
+        footerPace: husbandPaceHint
+      })}
 
-      {#if !searchActive || matchedSections[5]}
-        <ExpenseSection
-          sectionId="section-6"
-          confirmChanges={!isActiveMonth}
-          readOnly={isLocked || !canEditDaily}
-          title={t("month.section6")}
-          badge="↓"
-          icon="savings"
-          tone="blue"
-          collapsible
-          items={budget.husbandDailyFromSavings}
-          highlightedQuery={searchQuery}
-          withMethod
-          methodDefault={DAILY_METHOD_DEFAULTS.husbandDailyFromSavings}
-          withDate
-          periodId={monthId}
-          periodStart={activePeriodStart}
-          periodEnd={activePeriodEnd}
-          onChange={(items: ExpenseItem[]) => update("husbandDailyFromSavings", toDailyExpenses(items))}
-          onMutate={(m) => mutateSection("husbandDailyFromSavings", m)}
-          footerLabel={t("month.subtotalSavings")}
-          footerValue={totals.husbandDailyFromSavingsTotal}
-          sectionKey="hsv"
-          dragGroup="husband"
-          onExternalDrop={(item, fromKey) => void moveItem(item, fromKey, "husbandDailyFromSavings")}
-          moveTargets={[{ label: `${t("common.husband")} · ${t("common.salary")}`, onMove: (item) => moveItem(item, "hsv", "husbandDailyFromSalary") }]}
-        />
-      {/if}
+      {@render dailySection({
+        matchIdx: 5,
+        sectionId: "section-6",
+        titleKey: "month.section6",
+        badge: "↓",
+        icon: "savings",
+        tone: "blue",
+        field: "husbandDailyFromSavings",
+        sectionKey: "hsv",
+        targetField: "husbandDailyFromSalary",
+        dragGroup: "husband",
+        footerLabel: t("month.subtotalSavings"),
+        footerValue: totals.husbandDailyFromSavingsTotal,
+        moveLabel: `${t("common.husband")} · ${t("common.salary")}`
+      })}
 
-      {#if !searchActive || matchedSections[6]}
-        <ExpenseSection
-          sectionId="section-7"
-          confirmChanges={!isActiveMonth}
-          readOnly={isLocked || !canEditDaily}
-          title={t("month.section7")}
-          badge="○"
-          icon="wallet"
-          tone="rose"
-          collapsible
-          items={budget.wifeDailyFromSalary}
-          highlightedQuery={searchQuery}
-          withMethod
-          methodDefault={DAILY_METHOD_DEFAULTS.wifeDailyFromSalary}
-          withDate
-          periodId={monthId}
-          periodStart={activePeriodStart}
-          periodEnd={activePeriodEnd}
-          onChange={(items: ExpenseItem[]) => update("wifeDailyFromSalary", toDailyExpenses(items))}
-          onMutate={(m) => mutateSection("wifeDailyFromSalary", m)}
-          footerLabel={t("month.subtotalSalary")}
-          footerValue={totals.wifeDailyFromSalaryTotal}
-          footerPlan={{
-            label: t("month.maxPlanned"),
-            value: totals.equalSplitAmount
-          }}
-          footerNote={{
-            label: t("month.remainingMoney"),
-            value: wifeSalaryRemaining
-          }}
-          footerPace={wifePaceHint}
-          sectionKey="ws"
-          dragGroup="wife"
-          onExternalDrop={(item, fromKey) => void moveItem(item, fromKey, "wifeDailyFromSalary")}
-          moveTargets={[{ label: `${t("common.wife")} · ${t("common.savings")}`, onMove: (item) => moveItem(item, "ws", "wifeDailyFromSavings") }]}
-        />
-      {/if}
+      {@render dailySection({
+        matchIdx: 6,
+        sectionId: "section-7",
+        titleKey: "month.section7",
+        badge: "○",
+        icon: "wallet",
+        tone: "rose",
+        field: "wifeDailyFromSalary",
+        sectionKey: "ws",
+        targetField: "wifeDailyFromSavings",
+        dragGroup: "wife",
+        footerLabel: t("month.subtotalSalary"),
+        footerValue: totals.wifeDailyFromSalaryTotal,
+        moveLabel: `${t("common.wife")} · ${t("common.savings")}`,
+        footerPlan: { label: t("month.maxPlanned"), value: totals.equalSplitAmount },
+        footerNote: { label: t("month.remainingMoney"), value: wifeSalaryRemaining },
+        footerPace: wifePaceHint
+      })}
 
-      {#if !searchActive || matchedSections[7]}
-        <ExpenseSection
-          sectionId="section-8"
-          confirmChanges={!isActiveMonth}
-          readOnly={isLocked || !canEditDaily}
-          title={t("month.section8")}
-          badge="↓"
-          icon="savings"
-          tone="rose"
-          collapsible
-          items={budget.wifeDailyFromSavings}
-          highlightedQuery={searchQuery}
-          withMethod
-          methodDefault={DAILY_METHOD_DEFAULTS.wifeDailyFromSavings}
-          withDate
-          periodId={monthId}
-          periodStart={activePeriodStart}
-          periodEnd={activePeriodEnd}
-          onChange={(items: ExpenseItem[]) => update("wifeDailyFromSavings", toDailyExpenses(items))}
-          onMutate={(m) => mutateSection("wifeDailyFromSavings", m)}
-          footerLabel={t("month.subtotalSavings")}
-          footerValue={totals.wifeDailyFromSavingsTotal}
-          sectionKey="wsv"
-          dragGroup="wife"
-          onExternalDrop={(item, fromKey) => void moveItem(item, fromKey, "wifeDailyFromSavings")}
-          moveTargets={[{ label: `${t("common.wife")} · ${t("common.salary")}`, onMove: (item) => moveItem(item, "wsv", "wifeDailyFromSalary") }]}
-        />
-      {/if}
+      {@render dailySection({
+        matchIdx: 7,
+        sectionId: "section-8",
+        titleKey: "month.section8",
+        badge: "↓",
+        icon: "savings",
+        tone: "rose",
+        field: "wifeDailyFromSavings",
+        sectionKey: "wsv",
+        targetField: "wifeDailyFromSalary",
+        dragGroup: "wife",
+        footerLabel: t("month.subtotalSavings"),
+        footerValue: totals.wifeDailyFromSavingsTotal,
+        moveLabel: `${t("common.wife")} · ${t("common.salary")}`
+      })}
     </div>
 
     {#if searchActive && firstMatchedIndex === -1}

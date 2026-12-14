@@ -24,7 +24,27 @@ export const METHOD_CHANNELS_BANK: readonly string[] = [
 ];
 
 /** E-wallets, offered for QRIS and Transfer only. */
-export const METHOD_CHANNELS_EWALLET: readonly string[] = ["ShopeePay", "GoPay", "Flip", "Dana"];
+export const METHOD_CHANNELS_EWALLET: readonly string[] = [
+  "ShopeePay",
+  "GoPay",
+  "Flip",
+  "Dana",
+  "LinkAja"
+];
+
+/** Selectable method bases paired with their i18n dictionary keys. */
+export const METHOD_BASE_ITEMS: readonly { value: MethodBase; key: string }[] = [
+  { value: "qris", key: "expense.methodQris" },
+  { value: "transfer", key: "expense.methodTransfer" },
+  { value: "cash", key: "expense.methodCash" }
+];
+
+/** Localised `{ value, label }` options for method base selects. */
+export function methodBaseOptions(
+  translate: (key: string) => string
+): { value: MethodBase; label: string }[] {
+  return METHOD_BASE_ITEMS.map((item) => ({ value: item.value, label: translate(item.key) }));
+}
 
 /** Everything offered for QRIS and Transfer: every bank plus every e-wallet. */
 export const METHOD_CHANNELS_ALL: readonly string[] = [

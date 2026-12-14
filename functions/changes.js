@@ -265,19 +265,14 @@ function fixedCompleteCallouts(lang, completedFixed) {
   );
 }
 
-function fixedEditChanges(lang, event) {
+function itemFieldChanges(lang, previous, item, includeStatus) {
   const text = TEXT[lang];
-  const item = event.item || {};
-  const previous = event.previous || {};
-  const amount = formatRupiah(item.amount);
-  const name = item.name || "—";
-  const daily = isDailySection(event.section?.key);
   const changes = [];
   if (String(previous.name ?? "") !== String(item.name ?? "")) {
-    changes.push(changeRow(text.name, previous.name || "—", name));
+    changes.push(changeRow(text.name, previous.name || "—", item.name || "—"));
   }
   if (Number(previous.amount ?? 0) !== Number(item.amount ?? 0)) {
-    changes.push(changeRow(text.amount, formatRupiah(previous.amount), amount));
+    changes.push(changeRow(text.amount, formatRupiah(previous.amount), formatRupiah(item.amount)));
   }
   if (String(previous.method ?? "") !== String(item.method ?? "")) {
     changes.push(changeRow(text.method, previous.method || "—", item.method || "—"));
@@ -285,10 +280,20 @@ function fixedEditChanges(lang, event) {
   if (String(previous.date ?? "") !== String(item.date ?? "")) {
     changes.push(changeRow(text.date, formatDate(previous.date), formatDate(item.date)));
   }
-  if (!daily && Boolean(previous.checked) !== Boolean(item.checked)) {
+  if (includeStatus && Boolean(previous.checked) !== Boolean(item.checked)) {
     changes.push(changeRow(text.status, previous.checked ? text.paid : text.unpaid, item.checked ? text.paid : text.unpaid));
   }
-  if (!changes.length) changes.push(row(text.category, sectionLabel(lang, event.section)));
+  return changes;
+}
+
+function fixedEditChanges(lang, event) {
+  const changes = itemFieldChanges(
+    lang,
+    event.previous || {},
+    event.item || {},
+    !isDailySection(event.section?.key)
+  );
+  if (!changes.length) changes.push(row(TEXT[lang].category, sectionLabel(lang, event.section)));
   return changes;
 }
 
@@ -455,20 +460,10 @@ function htmlForSingle(lang, monthTitle, event, meta) {
   const milestoneBlock = callouts.length ? `\n${callouts.join("\n")}\n` : "";
 
   if (event.type === "move") {
-    const moveRows = [changeRow(text.category, sectionLabel(lang, event.fromSection), sectionLabel(lang, event.section))];
-    const previous = event.previous || {};
-    if (String(previous.name ?? "") !== String(item.name ?? "")) {
-      moveRows.push(changeRow(text.name, previous.name || "—", name));
-    }
-    if (Number(previous.amount ?? 0) !== Number(item.amount ?? 0)) {
-      moveRows.push(changeRow(text.amount, formatRupiah(previous.amount), amount));
-    }
-    if (String(previous.method ?? "") !== String(item.method ?? "")) {
-      moveRows.push(changeRow(text.method, previous.method || "—", item.method || "—"));
-    }
-    if (String(previous.date ?? "") !== String(item.date ?? "")) {
-      moveRows.push(changeRow(text.date, formatDate(previous.date), formatDate(item.date)));
-    }
+    const moveRows = [
+      changeRow(text.category, sectionLabel(lang, event.fromSection), sectionLabel(lang, event.section)),
+      ...itemFieldChanges(lang, event.previous || {}, item, false)
+    ];
     return `${head}${milestoneBlock}\n<b>${escapeHtml(name)}</b>\n<b>${amount}</b>\n\n${moveRows.join("\n")}\n\n${footer(lang, meta, timestamp)}`;
   }
 
