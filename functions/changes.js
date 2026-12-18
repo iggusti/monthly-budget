@@ -411,6 +411,7 @@ function changeRow(label, from, to) {
 }
 
 function editorLabel(lang, meta) {
+  if (meta.system) return "";
   const text = TEXT[lang];
   const editor = (Array.isArray(meta.devices) ? meta.devices : []).find(
     (device) => device && device.uid === meta.editorUid
@@ -653,9 +654,14 @@ function buildContent(lang, monthTitle, events, meta = {}) {
 }
 
 module.exports = {
+  NOTIFICATION_TIME_ZONE,
   SECTIONS,
   TEXT,
   formatRupiah,
+  escapeHtml,
+  formatDate,
+  formatTime,
+  footer,
   collectEvents,
   completedFixedSections,
   buildContent,

@@ -9,9 +9,12 @@
 const { getApps, initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const helpers = require("./notify-helpers");
+const summary = require("./summary");
 
 const OUTBOX = "notification-outbox";
 const DEVICES = "devices";
+const BUDGETS = "budget";
+const SUMMARIES = "notification-summaries";
 const MAX_JOBS = 25;
 const MAX_PRUNE = 100;
 const MAX_ATTEMPTS = 5;
@@ -101,6 +104,195 @@ async function loadDevices(db) {
   return snapshot.docs.map((entry) => entry.data());
 }
 
+async function loadBudget(db, id) {
+  if (!id) return null;
+  const snap = await db.collection(BUDGETS).doc(id).get();
+  return snap.exists ? { id, ...snap.data() } : null;
+}
+
+/** Claim a scheduled summary slot once across overlapping workflow runs. */
+async function claimSummary(db, summaryId, meta, nowMs = Date.now()) {
+  const ref = db.collection(SUMMARIES).doc(summaryId);
+  const cutoff = new Date(nowMs - STALE_AFTER_MS).toISOString();
+  return db.runTransaction(async (transaction) => {
+    const fresh = await transaction.get(ref);
+    let attempts = 0;
+    let deliveredChats = [];
+    if (fresh.exists) {
+      const data = fresh.data();
+      if (data.status === "sent" || data.status === "error") return null;
+      if (data.status === "processing" && typeof data.processingAt === "string" && data.processingAt >= cutoff) {
+        return null;
+      }
+      if (helpers.isDeferred(data, nowMs)) return null;
+      attempts = Number(data.attempts || 0);
+      deliveredChats = Array.isArray(data.deliveredChats) ? [...data.deliveredChats] : [];
+    }
+    transaction.set(
+      ref,
+      {
+        ...meta,
+        status: "processing",
+        processingAt: new Date(nowMs).toISOString(),
+        deliveredChats
+      },
+      { merge: true }
+    );
+    return { ref, attempts, deliveredChats };
+  });
+}
+
+async function deliverSummary({ db, token, env, devices, pace, summaryId, kind, monthId, renderContent }) {
+  const claimed = await claimSummary(db, summaryId, { kind, monthId });
+  if (!claimed) return 0;
+
+  let delivered = [...claimed.deliveredChats];
+  try {
+    const sends = helpers.summarySends({
+      renderContent,
+      monthId,
+      devices,
+      env,
+      deliveredChats: delivered
+    });
+
+    for (const send of sends) {
+      await pace();
+      await deliver(token, send.message);
+      delivered.push(send.chatId);
+      await claimed.ref.update({ deliveredChats: delivered });
+      console.log(`Sent ${kind} summary (${send.recipient}/${send.lang}) for ${summaryId}`);
+    }
+
+    await claimed.ref.update({
+      status: "sent",
+      sentAt: new Date().toISOString(),
+      processingAt: null,
+      retryAfterAt: null,
+      recipients: delivered.length,
+      deliveredChats: delivered
+    });
+    return delivered.length ? 1 : 0;
+  } catch (error) {
+    const message = String(error?.message || error);
+    const retryAfter = Number(error?.retryAfter || 0);
+    console.error(`Failed summary ${summaryId}: ${message}`);
+
+    if (error?.permanent) {
+      await claimed.ref.update({
+        status: "error",
+        lastError: `${message} (permanent)`,
+        processingAt: null,
+        retryAfterAt: null,
+        recipients: delivered.length,
+        deliveredChats: delivered
+      });
+      return 0;
+    }
+
+    if (retryAfter) {
+      await claimed.ref.update({
+        status: "pending",
+        lastError: message,
+        processingAt: null,
+        retryAfterAt: new Date(Date.now() + (retryAfter + RETRY_COOLDOWN_SECONDS) * 1000).toISOString(),
+        deliveredChats: delivered
+      });
+      return 0;
+    }
+
+    const attempts = claimed.attempts + 1;
+    const exhausted = attempts >= MAX_ATTEMPTS;
+    const backoffSeconds = Math.min(30 * 2 ** (attempts - 1), 600);
+    await claimed.ref.update({
+      status: exhausted ? "error" : "pending",
+      attempts,
+      lastError: message,
+      processingAt: null,
+      retryAfterAt: exhausted ? null : new Date(Date.now() + backoffSeconds * 1000).toISOString(),
+      deliveredChats: delivered
+    });
+    return 0;
+  }
+}
+
+/** Send Sunday-night weekly and period-end monthly summaries when due (19:00+ WIB). */
+async function runScheduledSummaries({ db, token, env, getDevices, pace }) {
+  const now = new Date();
+  const { dateISO, hour } = summary.jakartaParts(now);
+  if (hour < summary.SUMMARY_START_HOUR) return { weekly: 0, monthly: 0 };
+
+  const activeId = summary.periodIdForDate(dateISO);
+  const prevId = summary.previousPeriodId(activeId);
+  const weeklyDue = summary.isWeeklyWindow(now);
+  const activeBudget = await loadBudget(db, activeId);
+  const dayOfMonth = Number(dateISO.slice(8, 10));
+  const needsPrev =
+    weeklyDue ||
+    !activeBudget ||
+    dayOfMonth >= 25 ||
+    summary.shiftISODate(dateISO, -6) < summary.periodRangeForBudget(activeBudget).start;
+  const prevBudget = needsPrev ? await loadBudget(db, prevId) : null;
+
+  const monthlyTarget = summary.isMonthlyWindow(activeBudget, now)
+    ? activeBudget
+    : summary.isMonthlyWindow(prevBudget, now)
+      ? prevBudget
+      : null;
+
+  if (!weeklyDue && !monthlyTarget) return { weekly: 0, monthly: 0 };
+
+  const devices = await getDevices();
+  const stamp = now.toISOString();
+  let weekly = 0;
+  let monthly = 0;
+
+  if (weeklyDue && (activeBudget || prevBudget)) {
+    const stats = summary.computeWeeklyStats({
+      budgets: [activeBudget, prevBudget].filter(Boolean),
+      activeBudget,
+      todayISO: dateISO
+    });
+    const monthId = activeBudget?.id || prevBudget?.id || activeId;
+    weekly = await deliverSummary({
+      db,
+      token,
+      env,
+      devices,
+      pace,
+      summaryId: `weekly-${dateISO}`,
+      kind: "weekly",
+      monthId,
+      renderContent: (lang) => summary.buildWeeklySummaryContent(lang, stats, { createdAt: stamp })
+    });
+  }
+
+  if (monthlyTarget) {
+    const prevForMonthlyId = summary.previousPeriodId(monthlyTarget.id);
+    const prevForMonthly =
+      prevBudget && prevBudget.id === prevForMonthlyId
+        ? prevBudget
+        : await loadBudget(db, prevForMonthlyId);
+    const stats = summary.computeMonthlyStats({
+      budget: monthlyTarget,
+      prevBudget: prevForMonthly
+    });
+    monthly = await deliverSummary({
+      db,
+      token,
+      env,
+      devices,
+      pace,
+      summaryId: `monthly-${monthlyTarget.id}`,
+      kind: "monthly",
+      monthId: monthlyTarget.id,
+      renderContent: (lang) => summary.buildMonthlySummaryContent(lang, stats, { createdAt: stamp })
+    });
+  }
+
+  return { weekly, monthly };
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -133,7 +325,12 @@ async function main() {
 
   const reset = await resetStaleJobs(db);
   const jobs = await claimJobs(db);
-  const devices = jobs.length ? await loadDevices(db) : [];
+  let cachedDevices = null;
+  const getDevices = async () => {
+    if (!cachedDevices) cachedDevices = await loadDevices(db);
+    return cachedDevices;
+  };
+  const devices = jobs.length ? await getDevices() : [];
 
   let sent = 0;
   let skipped = 0;
@@ -231,10 +428,11 @@ async function main() {
     }
   }
 
+  const summaryResult = await runScheduledSummaries({ db, token, env, getDevices, pace });
   const pruned = await pruneOldJobs(db);
 
   console.log(
-    `Telegram sender: ${jobs.length} claimed, ${reset} reset, ${sent} sent, ${skipped} skipped, ${failed} failed, ${pruned} pruned`
+    `Telegram sender: ${jobs.length} claimed, ${reset} reset, ${sent} sent, ${skipped} skipped, ${failed} failed, ${pruned} pruned, summaries(weekly=${summaryResult.weekly}, monthly=${summaryResult.monthly})`
   );
 }
 

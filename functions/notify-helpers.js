@@ -142,6 +142,45 @@ function isPermanentTelegramError(result) {
   return false;
 }
 
+/** Build deduplicated Telegram payloads for a set of recipient groups. */
+function deliverToGroups({ groups, monthId, env, deliveredChats = [], renderContent }) {
+  const messages = [];
+  const sentChats = new Set(deliveredChats);
+
+  for (const group of groups) {
+    const chatIds = resolveChatIds(env, group.recipient);
+    if (!chatIds.length) continue;
+    const content = renderContent(group);
+    for (const chatId of chatIds) {
+      // A shared family chat must not receive duplicate cards for the same event.
+      if (sentChats.has(chatId)) continue;
+      sentChats.add(chatId);
+      const message = buildMessage(env, group, content, monthId, chatId);
+      if (message) {
+        messages.push({ message, recipient: group.recipient, lang: group.lang, chatId });
+      }
+    }
+  }
+
+  return messages;
+}
+
+/** Scheduled summaries go to every enabled family member in their chosen language. */
+function summarySends({ renderContent, monthId, devices, env, deliveredChats = [] }) {
+  let groups = groupRecipients(devices, null);
+  if (groups.length === 0) {
+    groups = configuredGroups(env);
+  }
+  if (groups.length === 0) return [];
+  return deliverToGroups({
+    groups,
+    monthId: monthId || null,
+    env,
+    deliveredChats,
+    renderContent: (group) => renderContent(group.lang)
+  });
+}
+
 /** Activity jobs notify the other device; if none exists, tell the actor. */
 function activitySends({ activity, monthId, editorUid, devices, env, deliveredChats = [] }) {
   const payload = { ...activity, monthId: activity?.monthId || monthId || null };
@@ -154,28 +193,19 @@ function activitySends({ activity, monthId, editorUid, devices, env, deliveredCh
     // exists. Still deliver the card to whichever chats are configured.
     groups = configuredGroups(env);
   }
-  const messages = [];
-  const sentChats = new Set(deliveredChats);
-
-  for (const group of groups) {
-    const chatIds = resolveChatIds(env, group.recipient);
-    const content = buildActivityContent(group.lang, payload, {
-      recipient: group.recipient,
-      editorUid: editorUid || payload.editorUid || null,
-      editorRecipient: actorRecipient,
-      devices
-    });
-    for (const chatId of chatIds) {
-      if (sentChats.has(chatId)) continue;
-      sentChats.add(chatId);
-      const message = buildMessage(env, group, content, payload.monthId || "activity", chatId);
-      if (message) {
-        messages.push({ message, recipient: group.recipient, lang: group.lang, chatId });
-      }
-    }
-  }
-
-  return messages;
+  return deliverToGroups({
+    groups,
+    monthId: payload.monthId || "activity",
+    env,
+    deliveredChats,
+    renderContent: (group) =>
+      buildActivityContent(group.lang, payload, {
+        recipient: group.recipient,
+        editorUid: editorUid || payload.editorUid || null,
+        editorRecipient: actorRecipient,
+        devices
+      })
+  });
 }
 
 /**
@@ -249,6 +279,7 @@ module.exports = {
   groupRecipients,
   buildMessage,
   activitySends,
+  summarySends,
   configuredGroups,
   isPermanentTelegramError,
   plannedSends
