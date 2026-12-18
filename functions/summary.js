@@ -15,6 +15,7 @@ const {
 } = require("./changes");
 
 const SUMMARY_START_HOUR = 19; // 19:00 WIB
+const SUMMARY_GRACE_END_HOUR = 9; // Catch delayed midnight/early-morning runs until 09:00 WIB
 
 const DAILY_BUCKETS = [
   { key: "husbandDailyFromSalary", person: "husband", source: "salary" },
@@ -39,13 +40,19 @@ const SUMMARY_TEXT = {
     topSpending: "Pengeluaran terbesar",
     topMethod: "Metode terbanyak",
     remainingBudget: "Sisa anggaran gaji",
+    yourRemaining: "Sisa Anda",
     safePerDay: "Batas aman harian",
     daysLeft: "hari tersisa",
     periodEndsTonight: "Periode berakhir malam ini",
+    paceOnTrack: "Ritme gaji masih aman",
+    paceFast: "Ritme gaji di atas batas aman",
+    paceDeficit: "Sisa gaji defisit",
     reminders: "Pengingat",
     unpaidFixedHusband: "tetap suami belum lunas",
     unpaidFixedWife: "tetap istri belum lunas",
     waitingTransfer: "Menunggu transfer equal split",
+    waitingTransferHusband: "Menunggu transfer equal split dari istri",
+    waitingTransferWife: "Transfer equal split ke suami belum ditandai",
     cashflow: "Arus kas periode ini",
     income: "Pemasukan",
     fixed: "Pengeluaran tetap",
@@ -83,13 +90,19 @@ const SUMMARY_TEXT = {
     topSpending: "Top expenses",
     topMethod: "Top method",
     remainingBudget: "Remaining salary budget",
+    yourRemaining: "Your remaining",
     safePerDay: "Safe daily allowance",
     daysLeft: "days left",
     periodEndsTonight: "Period ends tonight",
+    paceOnTrack: "Salary spending pace is on track",
+    paceFast: "Salary spending pace is above safe limit",
+    paceDeficit: "Salary budget deficit",
     reminders: "Reminders",
     unpaidFixedHusband: "husband fixed unpaid",
     unpaidFixedWife: "wife fixed unpaid",
     waitingTransfer: "Waiting for equal split transfer",
+    waitingTransferHusband: "Waiting for equal split transfer from wife",
+    waitingTransferWife: "Equal split transfer to husband not marked yet",
     cashflow: "Period cash flow",
     income: "Income",
     fixed: "Fixed expenses",
@@ -196,17 +209,61 @@ function periodRangeForBudget(budget) {
   };
 }
 
-/** True on Sunday evening (19:00–23:59 WIB). */
-function isWeeklyWindow(now = new Date(), startHour = SUMMARY_START_HOUR) {
-  const { weekday, hour } = jakartaParts(now);
-  return weekday === "Sun" && hour >= startHour;
+/** Wife's fixed expenses unlock on the 1st of the period's ending month. */
+function canMarkWifeFixedPaid(id, todayISO) {
+  if (!id || !todayISO) return true;
+  return String(todayISO) >= `${nextMonthId(id)}-01`;
 }
 
-/** True on the evening (19:00–23:59 WIB) of `budget`'s closing date. */
-function isMonthlyWindow(budget, now = new Date(), startHour = SUMMARY_START_HOUR) {
+/** True during evening send hours or the next-morning grace window. */
+function canCheckSummaryWindow(
+  now = new Date(),
+  startHour = SUMMARY_START_HOUR,
+  graceEndHour = SUMMARY_GRACE_END_HOUR
+) {
+  const { hour } = jakartaParts(now);
+  return hour >= startHour || hour < graceEndHour;
+}
+
+/**
+ * Target Sunday `YYYY-MM-DD` when in Sunday evening (19:00+ WIB) or Monday
+ * morning grace window (before 09:00 WIB), else null.
+ */
+function weeklyTargetDate(
+  now = new Date(),
+  startHour = SUMMARY_START_HOUR,
+  graceEndHour = SUMMARY_GRACE_END_HOUR
+) {
+  const { dateISO, weekday, hour } = jakartaParts(now);
+  if (weekday === "Sun" && hour >= startHour) return dateISO;
+  if (weekday === "Mon" && hour < graceEndHour) return shiftISODate(dateISO, -1);
+  return null;
+}
+
+/** True on Sunday evening (19:00+ WIB) or Monday morning grace window. */
+function isWeeklyWindow(
+  now = new Date(),
+  startHour = SUMMARY_START_HOUR,
+  graceEndHour = SUMMARY_GRACE_END_HOUR
+) {
+  return Boolean(weeklyTargetDate(now, startHour, graceEndHour));
+}
+
+/**
+ * True on `budget`'s closing evening (19:00+ WIB) or the next-morning grace
+ * window (before 09:00 WIB).
+ */
+function isMonthlyWindow(
+  budget,
+  now = new Date(),
+  startHour = SUMMARY_START_HOUR,
+  graceEndHour = SUMMARY_GRACE_END_HOUR
+) {
   if (!budget || !budget.id) return false;
   const { dateISO, hour } = jakartaParts(now);
-  return dateISO === periodRangeForBudget(budget).end && hour >= startHour;
+  const endISO = periodRangeForBudget(budget).end;
+  if (dateISO === endISO && hour >= startHour) return true;
+  return dateISO === shiftISODate(endISO, 1) && hour < graceEndHour;
 }
 
 function sumAmount(items) {
@@ -391,6 +448,9 @@ function computeWeeklyStats({ budgets = [], activeBudget = null, todayISO }) {
     ? Math.round((Math.abs(delta) / previous.total) * 100)
     : null;
 
+  const salaryAvgPerDay = Math.round(current.fromSalary / 7);
+  const totalAvgPerDay = Math.round(current.total / 7);
+
   let active = null;
   if (activeBudget) {
     const balances = computePeriodBalances(activeBudget);
@@ -401,17 +461,27 @@ function computeWeeklyStats({ budgets = [], activeBudget = null, todayISO }) {
       ? (balances.totalSalaryRemaining <= 0 ? 0 : Math.floor(balances.totalSalaryRemaining / remainingDays))
       : null;
 
+    let paceStatus = null;
+    if (balances.totalSalaryRemaining < 0) {
+      paceStatus = "deficit";
+    } else if (remainingDays > 0 && safeDailyAllowance !== null) {
+      paceStatus = salaryAvgPerDay > safeDailyAllowance && current.fromSalary > 0 ? "fast" : "on_track";
+    }
+
+    const wifeFixedTrackable = canMarkWifeFixedPaid(activeBudget.id, todayISO);
+
     active = {
       id: activeBudget.id,
       title: activeBudget.title || activeBudget.id,
       periodEnd: range.end,
       remainingDays,
       safeDailyAllowance,
+      paceStatus,
       husbandSalaryRemaining: balances.husbandSalaryRemaining,
       wifeSalaryRemaining: balances.wifeSalaryRemaining,
       totalSalaryRemaining: balances.totalSalaryRemaining,
       unpaidFixedHusband: balances.unpaidFixedHusband,
-      unpaidFixedWife: balances.unpaidFixedWife,
+      unpaidFixedWife: wifeFixedTrackable ? balances.unpaidFixedWife : 0,
       waitingTransferAmount: balances.waitingTransferAmount
     };
   }
@@ -420,6 +490,8 @@ function computeWeeklyStats({ budgets = [], activeBudget = null, todayISO }) {
     windowStart,
     windowEnd,
     current,
+    salaryAvgPerDay,
+    totalAvgPerDay,
     previous: { total: previous.total, count: previous.count, hasData: hasPrev },
     delta,
     deltaPercent,
@@ -493,10 +565,51 @@ function personLabel(lang, person) {
   return person === "wife" ? text.wife : text.husband;
 }
 
+/** Order husband/wife values so a personalized recipient sees their own figure first. */
+function spousePairLine(lang, recipient, husbandAmount, wifeAmount, highlightSelf = false) {
+  const text = SUMMARY_TEXT[lang];
+  const husbandLabel =
+    highlightSelf && recipient === "husband" ? `${text.yourRemaining} (${text.husband})` : text.husband;
+  const wifeLabel =
+    highlightSelf && recipient === "wife" ? `${text.yourRemaining} (${text.wife})` : text.wife;
+  const first =
+    recipient === "wife"
+      ? `${wifeLabel}: ${formatRupiah(wifeAmount)}`
+      : `${husbandLabel}: ${formatRupiah(husbandAmount)}`;
+  const second =
+    recipient === "wife"
+      ? `${husbandLabel}: ${formatRupiah(husbandAmount)}`
+      : `${wifeLabel}: ${formatRupiah(wifeAmount)}`;
+  return `• ${first} · ${second}`;
+}
+
+function waitingTransferText(lang, recipient) {
+  const text = SUMMARY_TEXT[lang];
+  if (recipient === "husband") return text.waitingTransferHusband;
+  if (recipient === "wife") return text.waitingTransferWife;
+  return text.waitingTransfer;
+}
+
+function weeklyReminders(lang, active, recipient) {
+  const text = SUMMARY_TEXT[lang];
+  const husbandReminder =
+    active.unpaidFixedHusband > 0 ? `• ${active.unpaidFixedHusband} ${text.unpaidFixedHusband}` : null;
+  const wifeReminder =
+    active.unpaidFixedWife > 0 ? `• ${active.unpaidFixedWife} ${text.unpaidFixedWife}` : null;
+  const ordered =
+    recipient === "wife" ? [wifeReminder, husbandReminder] : [husbandReminder, wifeReminder];
+  const list = ordered.filter(Boolean);
+  if (active.waitingTransferAmount > 0) {
+    list.push(`• ${waitingTransferText(lang, recipient)}: ${formatRupiah(active.waitingTransferAmount)}`);
+  }
+  return list;
+}
+
 /** Compose Telegram title/body/html for the Sunday-night weekly recap. */
 function buildWeeklySummaryContent(lang, stats, meta = {}) {
   const text = SUMMARY_TEXT[lang];
-  const { current, previous, delta, deltaPercent, active } = stats;
+  const recipient = meta.recipient === "husband" || meta.recipient === "wife" ? meta.recipient : null;
+  const { current, salaryAvgPerDay = 0, previous, delta, deltaPercent, active } = stats;
   const rangeText = `${formatDate(stats.windowStart)} – ${formatDate(stats.windowEnd)}`;
   const subTitle = active?.title ? `${rangeText} · ${active.title}` : rangeText;
 
@@ -511,7 +624,7 @@ function buildWeeklySummaryContent(lang, stats, meta = {}) {
     lines.push(
       `• ${escapeHtml(text.fromSalary)}: ${escapeHtml(formatRupiah(current.fromSalary))}`,
       `• ${escapeHtml(text.fromSavings)}: ${escapeHtml(formatRupiah(current.fromSavings))}`,
-      `• ${escapeHtml(text.husband)}: ${escapeHtml(formatRupiah(current.husbandTotal))} · ${escapeHtml(text.wife)}: ${escapeHtml(formatRupiah(current.wifeTotal))}`
+      escapeHtml(spousePairLine(lang, recipient, current.husbandTotal, current.wifeTotal))
     );
   }
 
@@ -540,27 +653,39 @@ function buildWeeklySummaryContent(lang, stats, meta = {}) {
     lines.push(
       "",
       `<b>${escapeHtml(text.remainingBudget)}:</b> ${escapeHtml(formatRupiah(active.totalSalaryRemaining))}`,
-      `• ${escapeHtml(text.husband)}: ${escapeHtml(formatRupiah(active.husbandSalaryRemaining))} · ${escapeHtml(text.wife)}: ${escapeHtml(formatRupiah(active.wifeSalaryRemaining))}`
+      escapeHtml(
+        spousePairLine(
+          lang,
+          recipient,
+          active.husbandSalaryRemaining,
+          active.wifeSalaryRemaining,
+          true
+        )
+      )
     );
 
-    if (active.remainingDays > 0 && active.safeDailyAllowance !== null) {
+    if (active.paceStatus === "deficit") {
+      lines.push(
+        `⚠️ <b>${escapeHtml(text.paceDeficit)}:</b> ${escapeHtml(formatSignedRupiah(active.totalSalaryRemaining))}`
+      );
+    } else if (active.remainingDays > 0 && active.safeDailyAllowance !== null) {
       lines.push(
         `<b>${escapeHtml(text.safePerDay)}:</b> ${escapeHtml(formatRupiah(active.safeDailyAllowance))} <i>(${active.remainingDays} ${escapeHtml(text.daysLeft)})</i>`
       );
+      if (active.paceStatus === "fast") {
+        lines.push(
+          `⚡ <i>${escapeHtml(text.paceFast)} (${escapeHtml(formatRupiah(salaryAvgPerDay))}${escapeHtml(text.perDayUnit)})</i>`
+        );
+      } else if (active.paceStatus === "on_track" && current.fromSalary > 0) {
+        lines.push(
+          `✅ <i>${escapeHtml(text.paceOnTrack)} (${escapeHtml(formatRupiah(salaryAvgPerDay))}${escapeHtml(text.perDayUnit)})</i>`
+        );
+      }
     } else {
       lines.push(`<i>${escapeHtml(text.periodEndsTonight)}</i>`);
     }
 
-    const reminders = [];
-    if (active.unpaidFixedHusband > 0) {
-      reminders.push(`• ${active.unpaidFixedHusband} ${text.unpaidFixedHusband}`);
-    }
-    if (active.unpaidFixedWife > 0) {
-      reminders.push(`• ${active.unpaidFixedWife} ${text.unpaidFixedWife}`);
-    }
-    if (active.waitingTransferAmount > 0) {
-      reminders.push(`• ${text.waitingTransfer}: ${formatRupiah(active.waitingTransferAmount)}`);
-    }
+    const reminders = weeklyReminders(lang, active, recipient);
     if (reminders.length > 0) {
       lines.push("", `<b>${escapeHtml(text.reminders)}</b>`, ...reminders.map(escapeHtml));
     }
@@ -578,6 +703,7 @@ function buildWeeklySummaryContent(lang, stats, meta = {}) {
 /** Compose Telegram title/body/html for the period-end monthly recap. */
 function buildMonthlySummaryContent(lang, stats, meta = {}) {
   const text = SUMMARY_TEXT[lang];
+  const recipient = meta.recipient === "husband" || meta.recipient === "wife" ? meta.recipient : null;
   const { balances, ratios, patterns, comparison } = stats;
   const rangeText = `${formatDate(stats.periodStart)} – ${formatDate(stats.periodEnd)}`;
 
@@ -624,7 +750,7 @@ function buildMonthlySummaryContent(lang, stats, meta = {}) {
   if (patterns.count > 0) {
     lines.push(
       `• ${escapeHtml(text.avgPerDay)}: ${escapeHtml(formatRupiah(patterns.avgPerDay))}${escapeHtml(text.perDayUnit)}`,
-      `• ${escapeHtml(text.husband)}: ${escapeHtml(formatRupiah(patterns.husbandTotal))} · ${escapeHtml(text.wife)}: ${escapeHtml(formatRupiah(patterns.wifeTotal))}`
+      escapeHtml(spousePairLine(lang, recipient, patterns.husbandTotal, patterns.wifeTotal))
     );
     if (patterns.peakDay) {
       lines.push(
@@ -664,6 +790,7 @@ function buildMonthlySummaryContent(lang, stats, meta = {}) {
 
 module.exports = {
   SUMMARY_START_HOUR,
+  SUMMARY_GRACE_END_HOUR,
   SUMMARY_TEXT,
   jakartaParts,
   shiftISODate,
@@ -671,6 +798,9 @@ module.exports = {
   previousPeriodId,
   periodIdForDate,
   periodRangeForBudget,
+  canMarkWifeFixedPaid,
+  canCheckSummaryWindow,
+  weeklyTargetDate,
   isWeeklyWindow,
   isMonthlyWindow,
   computeWeeklyStats,

@@ -216,55 +216,85 @@ async function deliverSummary({ db, token, env, devices, pace, summaryId, kind, 
   }
 }
 
-/** Send Sunday-night weekly and period-end monthly summaries when due (19:00+ WIB). */
+async function deliverDirectSummary({ token, env, devices, pace, kind, monthId, renderContent }) {
+  const sends = helpers.summarySends({ renderContent, monthId, devices, env });
+  for (const send of sends) {
+    await pace();
+    await deliver(token, send.message);
+    console.log(`Sent test ${kind} summary (${send.recipient}/${send.lang}) for ${monthId}`);
+  }
+  return sends.length ? 1 : 0;
+}
+
+/**
+ * Send Sunday-night weekly and period-end monthly summaries when due (19:00+ WIB,
+ * with a next-morning grace window until 09:00 WIB), or immediately when
+ * `TEST_SUMMARY` is set via workflow_dispatch.
+ */
 async function runScheduledSummaries({ db, token, env, getDevices, pace }) {
+  const testMode = String(env.TEST_SUMMARY || "none").toLowerCase();
+  const forceWeekly = testMode === "weekly" || testMode === "both";
+  const forceMonthly = testMode === "monthly" || testMode === "both";
+  const forceMode = forceWeekly || forceMonthly;
+
   const now = new Date();
   const { dateISO, hour } = summary.jakartaParts(now);
-  if (hour < summary.SUMMARY_START_HOUR) return { weekly: 0, monthly: 0 };
+  if (!forceMode && !summary.canCheckSummaryWindow(now)) {
+    return { weekly: 0, monthly: 0 };
+  }
 
   const activeId = summary.periodIdForDate(dateISO);
   const prevId = summary.previousPeriodId(activeId);
-  const weeklyDue = summary.isWeeklyWindow(now);
+  const scheduledWeeklyDate = summary.weeklyTargetDate(now);
+  const weeklyDate = forceWeekly ? dateISO : scheduledWeeklyDate;
   const activeBudget = await loadBudget(db, activeId);
   const dayOfMonth = Number(dateISO.slice(8, 10));
   const needsPrev =
-    weeklyDue ||
+    forceMode ||
+    Boolean(weeklyDate) ||
     !activeBudget ||
     dayOfMonth >= 25 ||
+    hour < summary.SUMMARY_GRACE_END_HOUR ||
     summary.shiftISODate(dateISO, -6) < summary.periodRangeForBudget(activeBudget).start;
   const prevBudget = needsPrev ? await loadBudget(db, prevId) : null;
 
-  const monthlyTarget = summary.isMonthlyWindow(activeBudget, now)
-    ? activeBudget
-    : summary.isMonthlyWindow(prevBudget, now)
-      ? prevBudget
-      : null;
+  const monthlyTarget = forceMonthly
+    ? (activeBudget || prevBudget || null)
+    : summary.isMonthlyWindow(activeBudget, now)
+      ? activeBudget
+      : summary.isMonthlyWindow(prevBudget, now)
+        ? prevBudget
+        : null;
 
-  if (!weeklyDue && !monthlyTarget) return { weekly: 0, monthly: 0 };
+  if (!weeklyDate && !monthlyTarget) return { weekly: 0, monthly: 0 };
 
   const devices = await getDevices();
   const stamp = now.toISOString();
   let weekly = 0;
   let monthly = 0;
 
-  if (weeklyDue && (activeBudget || prevBudget)) {
+  if (weeklyDate && (activeBudget || prevBudget)) {
     const stats = summary.computeWeeklyStats({
       budgets: [activeBudget, prevBudget].filter(Boolean),
       activeBudget,
-      todayISO: dateISO
+      todayISO: weeklyDate
     });
     const monthId = activeBudget?.id || prevBudget?.id || activeId;
-    weekly = await deliverSummary({
-      db,
-      token,
-      env,
-      devices,
-      pace,
-      summaryId: `weekly-${dateISO}`,
-      kind: "weekly",
-      monthId,
-      renderContent: (lang) => summary.buildWeeklySummaryContent(lang, stats, { createdAt: stamp })
-    });
+    const renderContent = (lang, recipient) =>
+      summary.buildWeeklySummaryContent(lang, stats, { createdAt: stamp, recipient });
+    weekly = forceWeekly
+      ? await deliverDirectSummary({ token, env, devices, pace, kind: "weekly", monthId, renderContent })
+      : await deliverSummary({
+          db,
+          token,
+          env,
+          devices,
+          pace,
+          summaryId: `weekly-${weeklyDate}`,
+          kind: "weekly",
+          monthId,
+          renderContent
+        });
   }
 
   if (monthlyTarget) {
@@ -277,17 +307,29 @@ async function runScheduledSummaries({ db, token, env, getDevices, pace }) {
       budget: monthlyTarget,
       prevBudget: prevForMonthly
     });
-    monthly = await deliverSummary({
-      db,
-      token,
-      env,
-      devices,
-      pace,
-      summaryId: `monthly-${monthlyTarget.id}`,
-      kind: "monthly",
-      monthId: monthlyTarget.id,
-      renderContent: (lang) => summary.buildMonthlySummaryContent(lang, stats, { createdAt: stamp })
-    });
+    const renderContent = (lang, recipient) =>
+      summary.buildMonthlySummaryContent(lang, stats, { createdAt: stamp, recipient });
+    monthly = forceMonthly
+      ? await deliverDirectSummary({
+          token,
+          env,
+          devices,
+          pace,
+          kind: "monthly",
+          monthId: monthlyTarget.id,
+          renderContent
+        })
+      : await deliverSummary({
+          db,
+          token,
+          env,
+          devices,
+          pace,
+          summaryId: `monthly-${monthlyTarget.id}`,
+          kind: "monthly",
+          monthId: monthlyTarget.id,
+          renderContent
+        });
   }
 
   return { weekly, monthly };

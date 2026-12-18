@@ -479,10 +479,10 @@ describe("all-fixed-checked notifications", () => {
 describe("summarySends", () => {
   it("delivers scheduled summaries to both spouses in their respective languages without duplicating shared chats", () => {
     const sends = helpers.summarySends({
-      renderContent: (lang) => ({
+      renderContent: (lang, viewer) => ({
         title: lang === "en" ? "Weekly Recap" : "Rekapan Mingguan",
         body: "Summary",
-        html: `<b>${lang === "en" ? "Weekly Recap" : "Rekapan Mingguan"}</b>`
+        html: `<b>${lang === "en" ? "Weekly Recap" : "Rekapan Mingguan"}</b> · ${viewer || "neutral"}`
       }),
       monthId: "2026-11",
       devices,
@@ -492,24 +492,31 @@ describe("summarySends", () => {
     expect(sends).toHaveLength(2);
     expect(sends[0]).toMatchObject({ recipient: "husband", lang: "en", chatId: "111" });
     expect(sends[0].message.text).toContain("Weekly Recap");
+    expect(sends[0].message.text).toContain("· husband");
     expect(sends[0].message.reply_markup.inline_keyboard[0][0]).toMatchObject({
       text: "Open budget",
       url: "https://monthly-budget-nia-ilham.web.app/month/2026-11"
     });
     expect(sends[1]).toMatchObject({ recipient: "wife", lang: "id", chatId: "222" });
     expect(sends[1].message.text).toContain("Rekapan Mingguan");
+    expect(sends[1].message.text).toContain("· wife");
     expect(sends[1].message.reply_markup.inline_keyboard[0][0]).toMatchObject({
       text: "Buka anggaran",
       url: "https://monthly-budget-nia-ilham.web.app/month/2026-11"
     });
 
     const sharedSends = helpers.summarySends({
-      renderContent: (lang) => ({ title: lang, body: lang, html: `<b>${lang}</b>` }),
+      renderContent: (lang, viewer) => ({
+        title: lang,
+        body: lang,
+        html: `<b>${lang}</b> · ${viewer || "neutral"}`
+      }),
       monthId: "2026-11",
       devices,
       env: { TELEGRAM_CHAT_ID: "shared-chat" }
     });
     expect(sharedSends).toHaveLength(1);
     expect(sharedSends[0].chatId).toBe("shared-chat");
+    expect(sharedSends[0].message.text).toContain("· neutral");
   });
 });

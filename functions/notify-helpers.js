@@ -150,11 +150,11 @@ function deliverToGroups({ groups, monthId, env, deliveredChats = [], renderCont
   for (const group of groups) {
     const chatIds = resolveChatIds(env, group.recipient);
     if (!chatIds.length) continue;
-    const content = renderContent(group);
     for (const chatId of chatIds) {
       // A shared family chat must not receive duplicate cards for the same event.
       if (sentChats.has(chatId)) continue;
       sentChats.add(chatId);
+      const content = renderContent(group, chatId);
       const message = buildMessage(env, group, content, monthId, chatId);
       if (message) {
         messages.push({ message, recipient: group.recipient, lang: group.lang, chatId });
@@ -165,19 +165,27 @@ function deliverToGroups({ groups, monthId, env, deliveredChats = [], renderCont
   return messages;
 }
 
-/** Scheduled summaries go to every enabled family member in their chosen language. */
+/**
+ * Scheduled summaries go to every enabled family member in their chosen language,
+ * personalized when a chat belongs exclusively to husband or wife.
+ */
 function summarySends({ renderContent, monthId, devices, env, deliveredChats = [] }) {
   let groups = groupRecipients(devices, null);
   if (groups.length === 0) {
     groups = configuredGroups(env);
   }
   if (groups.length === 0) return [];
+  const husbandChats = new Set(resolveChatIds(env, "husband"));
+  const wifeChats = new Set(resolveChatIds(env, "wife"));
   return deliverToGroups({
     groups,
     monthId: monthId || null,
     env,
     deliveredChats,
-    renderContent: (group) => renderContent(group.lang)
+    renderContent: (group, chatId) => {
+      const sharedChat = husbandChats.has(chatId) && wifeChats.has(chatId);
+      return renderContent(group.lang, sharedChat ? null : group.recipient);
+    }
   });
 }
 

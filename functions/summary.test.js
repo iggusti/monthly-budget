@@ -5,6 +5,9 @@ const {
   jakartaParts,
   shiftISODate,
   periodIdForDate,
+  canMarkWifeFixedPaid,
+  canCheckSummaryWindow,
+  weeklyTargetDate,
   isWeeklyWindow,
   isMonthlyWindow,
   computeWeeklyStats,
@@ -49,17 +52,28 @@ describe("summary schedule windows (Asia/Jakarta)", () => {
     });
   });
 
-  it("triggers weekly window only on Sunday at or after 19:00 WIB", () => {
-    expect(isWeeklyWindow(new Date("2026-12-20T11:59:00.000Z"))).toBe(false); // 18:59 WIB
-    expect(isWeeklyWindow(new Date("2026-12-20T12:00:00.000Z"))).toBe(true); // 19:00 WIB
+  it("triggers weekly window on Sunday 19:00+ WIB and Monday grace before 09:00 WIB", () => {
+    expect(isWeeklyWindow(new Date("2026-12-20T11:59:00.000Z"))).toBe(false); // Sunday 18:59 WIB
+    expect(isWeeklyWindow(new Date("2026-12-20T12:00:00.000Z"))).toBe(true); // Sunday 19:00 WIB
+    expect(weeklyTargetDate(new Date("2026-12-21T01:30:00.000Z"))).toBe("2026-12-20"); // Monday 08:30 WIB grace
+    expect(weeklyTargetDate(new Date("2026-12-21T02:00:00.000Z"))).toBeNull(); // Monday 09:00 WIB expired
     expect(isWeeklyWindow(new Date("2026-12-21T13:00:00.000Z"))).toBe(false); // Monday 20:00 WIB
+    expect(canCheckSummaryWindow(new Date("2026-12-21T05:00:00.000Z"))).toBe(false); // 12:00 WIB daytime
+    expect(canCheckSummaryWindow(new Date("2026-12-21T01:30:00.000Z"))).toBe(true); // 08:30 WIB grace
   });
 
-  it("triggers monthly window on the periodEnd date at or after 19:00 WIB", () => {
+  it("triggers monthly window on periodEnd 19:00+ WIB and next-morning grace before 09:00 WIB", () => {
     const budget = makeBudget({ periodEnd: "2026-12-24" });
-    expect(isMonthlyWindow(budget, new Date("2026-12-24T11:59:00.000Z"))).toBe(false);
-    expect(isMonthlyWindow(budget, new Date("2026-12-24T12:05:00.000Z"))).toBe(true);
+    expect(isMonthlyWindow(budget, new Date("2026-12-24T11:59:00.000Z"))).toBe(false); // 18:59 WIB
+    expect(isMonthlyWindow(budget, new Date("2026-12-24T12:05:00.000Z"))).toBe(true); // 19:05 WIB
+    expect(isMonthlyWindow(budget, new Date("2026-12-25T01:30:00.000Z"))).toBe(true); // 25th 08:30 WIB grace
+    expect(isMonthlyWindow(budget, new Date("2026-12-25T02:00:00.000Z"))).toBe(false); // 25th 09:00 WIB expired
     expect(isMonthlyWindow(budget, new Date("2026-12-23T12:05:00.000Z"))).toBe(false);
+  });
+
+  it("unlocks wife fixed reminders only from the 1st of the ending month", () => {
+    expect(canMarkWifeFixedPaid("2026-12", "2026-12-27")).toBe(false);
+    expect(canMarkWifeFixedPaid("2026-12", "2027-01-01")).toBe(true);
   });
 
   it("maps dates to the 25th-to-24th period id", () => {
@@ -128,6 +142,53 @@ describe("computeWeeklyStats & buildWeeklySummaryContent", () => {
     const enCard = buildWeeklySummaryContent("en", stats, { createdAt: "2026-12-27T12:05:00.000Z" });
     expect(enCard.html).toContain("Weekly Recap");
     expect(enCard.html).toContain("Safe daily allowance");
+    expect(enCard.html).toContain("Salary spending pace is on track");
+  });
+
+  it("suppresses wife fixed reminders before the 1st, flags fast/deficit pace, and personalizes recipient order", () => {
+    const beforeFirst = makeBudget({
+      id: "2026-12",
+      periodStart: "2026-12-25",
+      periodEnd: "2027-01-24",
+      husbandIncome: 4000000,
+      wifeIncome: 2000000,
+      husbandFixed: [{ id: "hf1", name: "Listrik", amount: 1000000, checked: false }],
+      wifeFixed: [{ id: "wf1", name: "Internet", amount: 1000000, checked: false }],
+      husbandDailyFromSalary: [
+        { id: "h1", name: "Belanja Besar", amount: 3500000, date: "2026-12-26" }
+      ]
+    });
+    const earlyStats = computeWeeklyStats({ activeBudget: beforeFirst, todayISO: "2026-12-27" });
+    expect(earlyStats.active.unpaidFixedWife).toBe(0);
+    expect(earlyStats.active.paceStatus).toBe("fast");
+
+    const fastCard = buildWeeklySummaryContent("id", earlyStats, { recipient: "wife" });
+    expect(fastCard.html).toContain("Sisa Anda (Istri)");
+    expect(fastCard.html).toContain("Ritme gaji di atas batas aman");
+    expect(fastCard.html).not.toContain("tetap istri belum lunas");
+
+    const afterFirst = makeBudget({
+      id: "2026-11",
+      periodStart: "2026-11-25",
+      periodEnd: "2026-12-24",
+      husbandIncome: 2000000,
+      wifeIncome: 4000000,
+      husbandFixed: [{ id: "hf1", name: "Listrik", amount: 500000, checked: false }],
+      wifeFixed: [{ id: "wf1", name: "Internet", amount: 500000, checked: false }],
+      husbandDailyFromSalary: [
+        { id: "h1", name: "Over", amount: 5500000, date: "2026-12-19" }
+      ]
+    });
+    const deficitStats = computeWeeklyStats({ activeBudget: afterFirst, todayISO: "2026-12-20" });
+    expect(deficitStats.active.unpaidFixedWife).toBe(1);
+    expect(deficitStats.active.paceStatus).toBe("deficit");
+
+    const wifeCard = buildWeeklySummaryContent("id", deficitStats, { recipient: "wife" });
+    expect(wifeCard.html).toContain("Sisa gaji defisit");
+    expect(wifeCard.html).toContain("Transfer equal split ke suami belum ditandai");
+    expect(wifeCard.html.indexOf("tetap istri belum lunas")).toBeLessThan(
+      wifeCard.html.indexOf("tetap suami belum lunas")
+    );
   });
 });
 

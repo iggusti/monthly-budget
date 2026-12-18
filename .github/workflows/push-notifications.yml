@@ -9,6 +9,17 @@ on:
     # delivery reasonably prompt without exceeding the free Actions minutes.
     - cron: "2-59/5 * * * *"
   workflow_dispatch:
+    inputs:
+      test_summary:
+        description: "Send a summary card immediately for testing (without locking the scheduled slot)"
+        required: false
+        default: "none"
+        type: choice
+        options:
+          - none
+          - weekly
+          - monthly
+          - both
 
 concurrency:
   group: budget-push-sender
@@ -45,4 +56,5 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_CHAT_ID_HUSBAND: ${{ secrets.TELEGRAM_CHAT_ID_HUSBAND }}
           TELEGRAM_CHAT_ID_WIFE: ${{ secrets.TELEGRAM_CHAT_ID_WIFE }}
+          TEST_SUMMARY: ${{ inputs.test_summary || 'none' }}
         run: npm run send-push --prefix functions
