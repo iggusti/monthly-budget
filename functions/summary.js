@@ -73,7 +73,11 @@ const SUMMARY_TEXT = {
     noDailySpending: "Belum ada pengeluaran harian",
     closingSurplus: "Surplus gaji siap masuk tabungan atau periode berikutnya.",
     closingBalanced: "Pemasukan dan pengeluaran dari gaji tepat seimbang.",
-    closingDeficit: "Pengeluaran gaji melebihi pemasukan periode ini."
+    closingDeficit: "Pengeluaran gaji melebihi pemasukan periode ini.",
+    newPeriodTitle: "Periode baru sudah siap",
+    newPeriodBody: "Periode anggaran baru sudah dibuat, tapi belum ada transaksi harian yang dicatat.",
+    newPeriodBodyShort: "Belum ada transaksi harian",
+    newPeriodHint: "Pengingat ini dikirim sekali sehari selama periode baru masih kosong."
   },
   en: {
     weeklyTitle: "Weekly Recap",
@@ -123,7 +127,11 @@ const SUMMARY_TEXT = {
     noDailySpending: "No daily spending recorded",
     closingSurplus: "Salary surplus is ready for savings or the next period.",
     closingBalanced: "Income and salary-funded spending balanced out exactly.",
-    closingDeficit: "Salary-funded spending exceeded this period's income."
+    closingDeficit: "Salary-funded spending exceeded this period's income.",
+    newPeriodTitle: "New period is ready",
+    newPeriodBody: "A new budget period has been created, but no daily transactions have been recorded yet.",
+    newPeriodBodyShort: "No daily transactions yet",
+    newPeriodHint: "This reminder is sent once per day while the new period is still empty."
   }
 };
 
@@ -700,6 +708,95 @@ function buildWeeklySummaryContent(lang, stats, meta = {}) {
   };
 }
 
+/** Latest dashboard period id using the 21st card-roll rule (Jakarta calendar). */
+function latestPeriodIdForDate(dateISO) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateISO || ""));
+  if (!match) return "";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const startMonth = day >= 21 ? month : month - 1;
+  const [targetYear, targetMonth] = startMonth <= 0 ? [year - 1, 12] : [year, startMonth];
+  return `${targetYear}-${String(targetMonth).padStart(2, "0")}`;
+}
+
+/**
+ * Dedupe key for the daily new-period reminder. Evening uses today's Jakarta
+ * date; the morning grace window maps to the previous evening's date so the
+ * same reminder is sent at most once per notification day.
+ */
+function newPeriodReminderDayKey(
+  now = new Date(),
+  startHour = SUMMARY_START_HOUR,
+  graceEndHour = SUMMARY_GRACE_END_HOUR
+) {
+  const { dateISO, hour } = jakartaParts(now);
+  if (hour < graceEndHour) return shiftISODate(dateISO, -1);
+  if (hour >= startHour) return dateISO;
+  return "";
+}
+
+function isAutoSeededDailyItem(item) {
+  const name = String(item?.name || "").trim().toLowerCase();
+  const method = String(item?.method || "").trim().toLowerCase();
+  const amount = Number(item?.amount) || 0;
+  return name === "sedekah jariyah" && amount === 30000 && method === "auto donate";
+}
+
+/**
+ * True when a newly-created period still has no user-entered daily data.
+ * The default auto-seeded "Sedekah Jariyah" row is ignored so a budget created
+ * from the previous period still qualifies for the reminder.
+ */
+function isBudgetWithoutDailyChanges(budget) {
+  if (!budget || typeof budget !== "object") return false;
+  const buckets = [
+    "husbandDailyFromSalary",
+    "husbandDailyFromSavings",
+    "wifeDailyFromSalary",
+    "wifeDailyFromSavings"
+  ];
+  for (const key of buckets) {
+    const items = Array.isArray(budget[key]) ? budget[key] : [];
+    for (const item of items) {
+      if (key === "husbandDailyFromSalary" && isAutoSeededDailyItem(item)) continue;
+      return false;
+    }
+  }
+  return true;
+}
+
+function monthTitleForId(id, lang = "id") {
+  const [year, month] = String(id || "").split("-").map(Number);
+  const end = new Date(year, month || 1, 24);
+  return `${end.toLocaleString(lang === "id" ? "id-ID" : "en-US", { month: "long" })} ${end.getFullYear()}`;
+}
+
+/** Compose Telegram title/body/html for a daily "new period, still empty" reminder. */
+function buildNewPeriodReminderContent(lang, budget, meta = {}) {
+  const text = SUMMARY_TEXT[lang];
+  const title = String(budget?.title || monthTitleForId(budget?.id, lang));
+  const range = periodRangeForBudget(budget);
+  const rangeText = `${formatDate(range.start)} – ${formatDate(range.end)}`;
+
+  const lines = [
+    `🗓️ <b>${escapeHtml(text.newPeriodTitle)}</b>`,
+    `<i>${escapeHtml(title)} · ${escapeHtml(rangeText)}</i>`,
+    "",
+    escapeHtml(text.newPeriodBody),
+    "",
+    `<i>${escapeHtml(text.newPeriodHint)}</i>`,
+    "",
+    footer(lang, { ...meta, system: true, createdAt: meta.createdAt || new Date().toISOString() })
+  ];
+
+  return {
+    title: `🗓️ ${text.newPeriodTitle}`,
+    body: `${title} · ${text.newPeriodBodyShort}`,
+    html: lines.join("\n")
+  };
+}
+
 /** Compose Telegram title/body/html for the period-end monthly recap. */
 function buildMonthlySummaryContent(lang, stats, meta = {}) {
   const text = SUMMARY_TEXT[lang];
@@ -797,14 +894,18 @@ module.exports = {
   diffDays,
   previousPeriodId,
   periodIdForDate,
+  latestPeriodIdForDate,
+  newPeriodReminderDayKey,
   periodRangeForBudget,
   canMarkWifeFixedPaid,
   canCheckSummaryWindow,
   weeklyTargetDate,
   isWeeklyWindow,
   isMonthlyWindow,
+  isBudgetWithoutDailyChanges,
   computeWeeklyStats,
   computeMonthlyStats,
   buildWeeklySummaryContent,
-  buildMonthlySummaryContent
+  buildMonthlySummaryContent,
+  buildNewPeriodReminderContent
 };

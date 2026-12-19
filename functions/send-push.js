@@ -266,12 +266,35 @@ async function runScheduledSummaries({ db, token, env, getDevices, pace }) {
         ? prevBudget
         : null;
 
-  if (!weeklyDate && !monthlyTarget) return { weekly: 0, monthly: 0 };
+  const newPeriodDayKey = forceMode ? "" : summary.newPeriodReminderDayKey(now);
+  const newPeriodId = newPeriodDayKey ? summary.latestPeriodIdForDate(newPeriodDayKey) : "";
+  const loadedNewPeriodBudget =
+    newPeriodId && newPeriodId === activeId
+      ? activeBudget
+      : newPeriodId && newPeriodId === prevId
+        ? prevBudget
+        : newPeriodId
+          ? await loadBudget(db, newPeriodId)
+          : null;
+  const newPeriodBudget = newPeriodId ? (loadedNewPeriodBudget || { id: newPeriodId }) : null;
+  const newPeriodRange = newPeriodBudget ? summary.periodRangeForBudget(newPeriodBudget) : null;
+  const newPeriodReminderTooLate =
+    Boolean(newPeriodRange?.start && newPeriodDayKey > summary.shiftISODate(newPeriodRange.start, 14));
+  const shouldSendNewPeriodReminder =
+    Boolean(
+      newPeriodDayKey &&
+        newPeriodBudget &&
+        !newPeriodReminderTooLate &&
+        (!loadedNewPeriodBudget || summary.isBudgetWithoutDailyChanges(loadedNewPeriodBudget))
+    );
+
+  if (!weeklyDate && !monthlyTarget && !shouldSendNewPeriodReminder) return { weekly: 0, monthly: 0, newPeriod: 0 };
 
   const devices = await getDevices();
   const stamp = now.toISOString();
   let weekly = 0;
   let monthly = 0;
+  let newPeriod = 0;
 
   if (weeklyDate && (activeBudget || prevBudget)) {
     const stats = summary.computeWeeklyStats({
@@ -332,7 +355,23 @@ async function runScheduledSummaries({ db, token, env, getDevices, pace }) {
         });
   }
 
-  return { weekly, monthly };
+  if (shouldSendNewPeriodReminder && newPeriodBudget) {
+    const renderContent = (lang, recipient) =>
+      summary.buildNewPeriodReminderContent(lang, newPeriodBudget, { createdAt: stamp, recipient });
+    newPeriod = await deliverSummary({
+      db,
+      token,
+      env,
+      devices,
+      pace,
+      summaryId: `new-period-${newPeriodBudget.id}-${newPeriodDayKey}`,
+      kind: "new-period",
+      monthId: newPeriodBudget.id,
+      renderContent
+    });
+  }
+
+  return { weekly, monthly, newPeriod };
 }
 
 function sleep(ms) {

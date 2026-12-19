@@ -5,15 +5,19 @@ const {
   jakartaParts,
   shiftISODate,
   periodIdForDate,
+  latestPeriodIdForDate,
+  newPeriodReminderDayKey,
   canMarkWifeFixedPaid,
   canCheckSummaryWindow,
   weeklyTargetDate,
   isWeeklyWindow,
   isMonthlyWindow,
+  isBudgetWithoutDailyChanges,
   computeWeeklyStats,
   computeMonthlyStats,
   buildWeeklySummaryContent,
-  buildMonthlySummaryContent
+  buildMonthlySummaryContent,
+  buildNewPeriodReminderContent
 } = summary;
 
 function makeBudget(overrides = {}) {
@@ -238,5 +242,70 @@ describe("computeMonthlyStats & buildMonthlySummaryContent", () => {
     expect(enCard.html).toContain("Period-End Recap");
     expect(enCard.html).toContain("Net salary surplus:");
     expect(enCard.html).toContain("/day");
+  });
+});
+
+
+describe("new period reminder", () => {
+  it("maps latest period by the 21st card-roll rule", () => {
+    expect(latestPeriodIdForDate("2026-12-20")).toBe("2026-11");
+    expect(latestPeriodIdForDate("2026-12-21")).toBe("2026-12");
+    expect(latestPeriodIdForDate("2026-12-25")).toBe("2026-12");
+    expect(latestPeriodIdForDate("2027-01-01")).toBe("2026-12");
+  });
+
+  it("uses one dedupe key per notification day (evening or morning grace)", () => {
+    const evening = new Date("2026-12-21T12:05:00.000Z"); // 19:05 WIB
+    const morningGrace = new Date("2026-12-21T23:30:00.000Z"); // 06:30 WIB next day
+    const midday = new Date("2026-12-21T05:00:00.000Z"); // 12:00 WIB
+    expect(newPeriodReminderDayKey(evening)).toBe("2026-12-21");
+    expect(newPeriodReminderDayKey(morningGrace)).toBe("2026-12-21");
+    expect(newPeriodReminderDayKey(midday)).toBe("");
+  });
+
+  it("treats a budget as untouched when only the auto-seeded sedekah exists", () => {
+    expect(isBudgetWithoutDailyChanges(makeBudget())).toBe(true);
+    expect(
+      isBudgetWithoutDailyChanges(
+        makeBudget({
+          husbandDailyFromSalary: [
+            { id: "s1", name: "Sedekah Jariyah", amount: 30000, method: "Auto Donate" }
+          ]
+        })
+      )
+    ).toBe(true);
+    expect(
+      isBudgetWithoutDailyChanges(
+        makeBudget({
+          husbandDailyFromSalary: [
+            { id: "s1", name: "Sedekah Jariyah", amount: 30000, method: "Auto Donate" },
+            { id: "d1", name: "Kopi", amount: 15000, method: "Cash" }
+          ]
+        })
+      )
+    ).toBe(false);
+    expect(
+      isBudgetWithoutDailyChanges(makeBudget({ wifeDailyFromSavings: [{ id: "d2", name: "Obat", amount: 50000 }] }))
+    ).toBe(false);
+  });
+
+  it("builds a bilingual new-period reminder card", () => {
+    const budget = makeBudget({
+      id: "2026-12",
+      title: "January 2027",
+      periodStart: "2026-12-25",
+      periodEnd: "2027-01-24"
+    });
+
+    const idCard = buildNewPeriodReminderContent("id", budget, { createdAt: "2026-12-21T12:05:00.000Z" });
+    expect(idCard.html).toContain("Periode baru sudah siap");
+    expect(idCard.html).toContain("January 2027");
+    expect(idCard.html).toContain("belum ada transaksi harian");
+    expect(idCard.html).toContain("sekali sehari");
+
+    const enCard = buildNewPeriodReminderContent("en", budget, { createdAt: "2026-12-21T12:05:00.000Z" });
+    expect(enCard.html).toContain("New period is ready");
+    expect(enCard.html).toContain("no daily transactions");
+    expect(enCard.html).toContain("once per day");
   });
 });
