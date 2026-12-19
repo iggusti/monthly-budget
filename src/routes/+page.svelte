@@ -496,26 +496,26 @@
 
   <div class="overview-slot">
   {#if loading}
-    <div class="overview" aria-hidden="true" out:fade={motionFade(MOTION.fast)}>
+    <div class="overview overview-skeleton" aria-hidden="true" out:fade={motionFade(MOTION.base)}>
       <div class="overview-head">
-        <Skeleton width="90px" height="1.35rem" />
-        <Skeleton width="120px" height="1.17rem" />
+        <Skeleton width="96px" height="1.35rem" />
+        <Skeleton width="128px" height="1.17rem" />
         <Skeleton circle size={30} style="margin-left:auto;" />
       </div>
       <div class="overview-body" class:collapsed={!overviewExpanded}>
         <div class="overview-body-clip">
-          {#each Array(8) as _}
-            <div class="overview-item">
-              <Skeleton width="60%" height="1.02rem" />
-              <Skeleton width="80%" height="1.65rem" />
-              <Skeleton width="70%" height="1.05rem" />
+          {#each Array(8) as _, i}
+            <div class="overview-item overview-item-skel" style:--skel-delay="{i * 35}ms">
+              <Skeleton width="58%" height="0.72rem" />
+              <Skeleton width="82%" height="1.35rem" />
+              <Skeleton width="68%" height="0.86rem" />
             </div>
           {/each}
         </div>
       </div>
     </div>
   {:else if budgets.length}
-    <div class="overview" in:fly={motionFly(10, MOTION.slow, 60)}>
+    <div class="overview" in:fly={motionFly(8, MOTION.slow, 120)}>
       <div class="overview-head">
         <span class="overview-head-title">{t("dashboard.overviewTitle")}</span>
         <span class="overview-head-sub">{monthLabel(currentMonthId, locale)}</span>
@@ -882,20 +882,28 @@
     width: 1.9rem; height: 1.9rem; flex-shrink: 0; padding: 0;
     border: 1px solid var(--surface-border); border-radius: var(--radius-circle); background: transparent;
     color: var(--text-secondary); cursor: pointer;
-    transition: background var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out);
+    transition: background var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out),
+      border-color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out);
   }
-  .overview-toggle:hover { background: var(--bg-muted); color: var(--text-primary); }
+  .overview-toggle:hover { background: var(--bg-muted); color: var(--text-primary); border-color: var(--border); }
+  .overview-toggle:active { transform: scale(0.94); }
   .overview-toggle:focus-visible { outline: 2px solid var(--accent-teal); outline-offset: 2px; }
-  .overview-chevron { width: 1.05rem; height: 1.05rem; transition: transform 0.28s var(--ease-out); }
+  .overview-chevron { width: 1.05rem; height: 1.05rem; transition: transform 0.32s cubic-bezier(0.34, 1.56, 0.64, 1); }
   .overview-chevron:not(.open) { transform: rotate(-90deg); }
-  .overview-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.34s var(--ease-out), opacity 0.34s var(--ease-out); }
+  .overview-body { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.34s var(--ease-out), opacity 0.24s var(--ease-out); }
   .overview-body.collapsed { grid-template-rows: 0fr; opacity: 0; }
   .overview-body-clip {
     display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; padding-top: 1rem;
-    overflow: hidden; transition: padding-top 0.34s var(--ease-out);
+    overflow: hidden; min-width: 0;
+    transition: padding-top 0.34s var(--ease-out), transform 0.34s var(--ease-out), opacity 0.24s var(--ease-out);
   }
-  .overview-body.collapsed .overview-body-clip { padding-top: 0; }
-  .overview-item { display: flex; flex-direction: column; gap: 0.25rem; }
+  .overview-body.collapsed .overview-body-clip { padding-top: 0; transform: translateY(-4px); }
+  .overview-item { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+  .overview-item-skel { gap: 0.4rem; animation: overviewSkelIn 0.35s var(--ease-out) backwards; animation-delay: var(--skel-delay, 0ms); }
+  @keyframes overviewSkelIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
   .overview-label { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); }
   .overview-sub { font-size: 0.7rem; color: var(--text-tertiary); }
   .overview-sub .split-amount {
@@ -1018,12 +1026,27 @@
   }
 
   @media (max-width: 640px) {
-    .overview-body-clip { grid-template-columns: 1fr; }
+    .overview { padding: 1rem 1rem; }
+    .overview-head { padding-bottom: 0.55rem; }
+    .overview-body-clip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.85rem 0.75rem;
+      padding-top: 0.85rem;
+    }
+    .overview-item { min-width: 0; gap: 0.2rem; }
+    .overview-label { line-height: 1.35; overflow-wrap: anywhere; }
+    .overview-item :global(.overview-value) {
+      font-size: 1rem;
+      line-height: 1.2;
+      overflow-wrap: anywhere;
+    }
+    .overview-sub { line-height: 1.45; overflow-wrap: anywhere; }
     .months-grid { grid-template-columns: 1fr; }
     .hero { padding: 2rem 0 1rem; }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .overview-body, .overview-body-clip, .overview-chevron { transition: none; }
+    .overview-body, .overview-body-clip, .overview-chevron, .overview-toggle { transition: none; }
+    .overview-item-skel { animation: none; }
   }
 </style>
