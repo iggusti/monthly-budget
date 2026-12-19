@@ -535,12 +535,12 @@
       </div>
       <div class="overview-body" class:collapsed={!overviewExpanded} id="overview-details" inert={!overviewExpanded}>
         <div class="overview-body-clip">
-          <div class="overview-item">
+          <div class="overview-item overview-item-data" style="--item-delay: 0ms">
             <span class="overview-label">{t("dashboard.totalIncome")}</span>
             <CountUp value={currentIncome} class="overview-value income" />
             <span class="overview-sub">{t("common.husband")} {formatCurrency(currentIncomeHusband)} · {t("common.wife")} {formatCurrency(currentIncomeWife)}</span>
           </div>
-          <div class="overview-item">
+          <div class="overview-item overview-item-data" style="--item-delay: 35ms">
             {#if currentShowTransfer}
               <span class="overview-label">{t("month.equalSplitTransfer")}</span>
               <CountUp value={currentTransferAmount} class="overview-value expense" />
@@ -561,32 +561,32 @@
               </span>
             {/if}
           </div>
-          <div class="overview-item">
+          <div class="overview-item overview-item-data" style="--item-delay: 70ms">
             <span class="overview-label">{t("dashboard.totalExpense")}</span>
             <CountUp value={currentTotalExpense} class="overview-value expense" />
             <span class="overview-sub">{t("dashboard.expenseBreakdown")}</span>
           </div>
-          <div class="overview-item">
+          <div class="overview-item overview-item-data" style="--item-delay: 105ms">
             <span class="overview-label">{t("dashboard.totalExpenseHusband")}</span>
             <CountUp value={currentTotalExpenseHusband} class="overview-value blue" />
             <span class="overview-sub">{t("dashboard.expenseBreakdown")}</span>
           </div>
-          <div class="overview-item">
+          <div class="overview-item overview-item-data" style="--item-delay: 140ms">
             <span class="overview-label">{t("dashboard.totalExpenseWife")}</span>
             <CountUp value={currentTotalExpenseWife} class="overview-value rose" />
             <span class="overview-sub">{t("dashboard.expenseBreakdown")}</span>
           </div>
-          <div class="overview-item">
+          <div class="overview-item overview-item-data" style="--item-delay: 175ms">
             <span class="overview-label">{t("dashboard.totalFixed")}</span>
             <CountUp value={currentFixedExpense} class="overview-value violet" />
             <span class="overview-sub">{t("common.husband")} {formatCurrency(currentFixedHusband)} · {t("common.wife")} {formatCurrency(currentFixedWife)}</span>
           </div>
-          <div class="overview-item">
+          <div class="overview-item overview-item-data" style="--item-delay: 210ms">
             <span class="overview-label">{t("dashboard.dailyFromSalary")}</span>
             <CountUp value={currentSalary} class="overview-value indigo" />
             <span class="overview-sub">{t("common.husband")} {formatCurrency(currentSalaryHusband)} · {t("common.wife")} {formatCurrency(currentSalaryWife)}</span>
           </div>
-          <div class="overview-item">
+          <div class="overview-item overview-item-data" style="--item-delay: 245ms">
             <span class="overview-label">{t("dashboard.dailyFromSavings")}</span>
             <CountUp value={currentSavings} class="overview-value olive" />
             <span class="overview-sub">{t("common.husband")} {formatCurrency(currentSavingsHusband)} · {t("common.wife")} {formatCurrency(currentSavingsWife)}</span>
@@ -893,15 +893,30 @@
   .overview-body { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.34s var(--ease-out), opacity 0.24s var(--ease-out); }
   .overview-body.collapsed { grid-template-rows: 0fr; opacity: 0; }
   .overview-body-clip {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; padding-top: 1rem;
-    overflow: hidden; min-width: 0;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem 1.25rem; padding-top: 1rem;
+    overflow: hidden; min-width: 0; align-items: start;
     transition: padding-top 0.34s var(--ease-out), transform 0.34s var(--ease-out), opacity 0.24s var(--ease-out);
   }
   .overview-body.collapsed .overview-body-clip { padding-top: 0; transform: translateY(-4px); }
   .overview-item { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
-  .overview-item-skel { gap: 0.4rem; animation: overviewSkelIn 0.35s var(--ease-out) backwards; animation-delay: var(--skel-delay, 0ms); }
+  @supports (grid-template-rows: subgrid) {
+    .overview-item {
+      display: grid;
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      row-gap: 0.22rem;
+      align-content: start;
+    }
+  }
+  .overview-item-skel { gap: 0.38rem; animation: overviewSkelIn 0.35s var(--ease-out) backwards; animation-delay: var(--skel-delay, 0ms); }
   @keyframes overviewSkelIn {
     from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .overview-item-data { animation: overviewValueIn 0.42s var(--ease-out) backwards; animation-delay: var(--item-delay, 0ms); }
+  @keyframes overviewValueIn {
+    from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
   }
   .overview-label { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); }
@@ -1047,6 +1062,6 @@
 
   @media (prefers-reduced-motion: reduce) {
     .overview-body, .overview-body-clip, .overview-chevron, .overview-toggle { transition: none; }
-    .overview-item-skel { animation: none; }
+    .overview-item-skel, .overview-item-data { animation: none; }
   }
 </style>
