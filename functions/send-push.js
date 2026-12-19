@@ -285,7 +285,7 @@ async function runScheduledSummaries({ db, token, env, getDevices, pace }) {
       newPeriodDayKey &&
         newPeriodBudget &&
         !newPeriodReminderTooLate &&
-        (!loadedNewPeriodBudget || summary.isBudgetWithoutDailyChanges(loadedNewPeriodBudget))
+        summary.needsNewPeriodSetupReminder(loadedNewPeriodBudget || { id: newPeriodId })
     );
 
   if (!weeklyDate && !monthlyTarget && !shouldSendNewPeriodReminder) return { weekly: 0, monthly: 0, newPeriod: 0 };

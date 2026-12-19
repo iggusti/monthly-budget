@@ -75,9 +75,9 @@ const SUMMARY_TEXT = {
     closingBalanced: "Pemasukan dan pengeluaran dari gaji tepat seimbang.",
     closingDeficit: "Pengeluaran gaji melebihi pemasukan periode ini.",
     newPeriodTitle: "Periode baru sudah siap",
-    newPeriodBody: "Periode anggaran baru sudah dibuat, tapi belum ada transaksi harian yang dicatat.",
-    newPeriodBodyShort: "Belum ada transaksi harian",
-    newPeriodHint: "Pengingat ini dikirim sekali sehari selama periode baru masih kosong."
+    newPeriodBody: "Periode anggaran baru sudah dibuat, tapi jumlah pendapatan atau fixed expense belum disesuaikan.",
+    newPeriodBodyShort: "Pendapatan/fixed expense belum disesuaikan",
+    newPeriodHint: "Pengingat ini dikirim sekali sehari sampai pendapatan dan fixed expense periode baru disesuaikan."
   },
   en: {
     weeklyTitle: "Weekly Recap",
@@ -129,9 +129,9 @@ const SUMMARY_TEXT = {
     closingBalanced: "Income and salary-funded spending balanced out exactly.",
     closingDeficit: "Salary-funded spending exceeded this period's income.",
     newPeriodTitle: "New period is ready",
-    newPeriodBody: "A new budget period has been created, but no daily transactions have been recorded yet.",
-    newPeriodBodyShort: "No daily transactions yet",
-    newPeriodHint: "This reminder is sent once per day while the new period is still empty."
+    newPeriodBody: "A new budget period has been created, but income amounts or fixed expenses have not been adjusted yet.",
+    newPeriodBodyShort: "Income/fixed expenses not adjusted yet",
+    newPeriodHint: "This reminder is sent once per day until the new period's income and fixed expenses are adjusted."
   }
 };
 
@@ -736,34 +736,19 @@ function newPeriodReminderDayKey(
   return "";
 }
 
-function isAutoSeededDailyItem(item) {
-  const name = String(item?.name || "").trim().toLowerCase();
-  const method = String(item?.method || "").trim().toLowerCase();
-  const amount = Number(item?.amount) || 0;
-  return name === "sedekah jariyah" && amount === 30000 && method === "auto donate";
-}
-
 /**
- * True when a newly-created period still has no user-entered daily data.
- * The default auto-seeded "Sedekah Jariyah" row is ignored so a budget created
- * from the previous period still qualifies for the reminder.
+ * True when a new period still needs setup: income amount not adjusted yet
+ * (both incomes still 0) OR fixed expenses not adjusted yet (both fixed lists
+ * still empty).
  */
-function isBudgetWithoutDailyChanges(budget) {
-  if (!budget || typeof budget !== "object") return false;
-  const buckets = [
-    "husbandDailyFromSalary",
-    "husbandDailyFromSavings",
-    "wifeDailyFromSalary",
-    "wifeDailyFromSavings"
-  ];
-  for (const key of buckets) {
-    const items = Array.isArray(budget[key]) ? budget[key] : [];
-    for (const item of items) {
-      if (key === "husbandDailyFromSalary" && isAutoSeededDailyItem(item)) continue;
-      return false;
-    }
-  }
-  return true;
+function needsNewPeriodSetupReminder(budget) {
+  if (!budget || typeof budget !== "object") return true;
+  const hasIncome =
+    (Number(budget.husbandIncome) || 0) > 0 || (Number(budget.wifeIncome) || 0) > 0;
+  const hasFixed =
+    (Array.isArray(budget.husbandFixed) && budget.husbandFixed.length > 0) ||
+    (Array.isArray(budget.wifeFixed) && budget.wifeFixed.length > 0);
+  return !hasIncome || !hasFixed;
 }
 
 function monthTitleForId(id, lang = "id") {
@@ -902,7 +887,7 @@ module.exports = {
   weeklyTargetDate,
   isWeeklyWindow,
   isMonthlyWindow,
-  isBudgetWithoutDailyChanges,
+  needsNewPeriodSetupReminder,
   computeWeeklyStats,
   computeMonthlyStats,
   buildWeeklySummaryContent,

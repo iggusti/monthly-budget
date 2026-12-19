@@ -12,7 +12,7 @@ const {
   weeklyTargetDate,
   isWeeklyWindow,
   isMonthlyWindow,
-  isBudgetWithoutDailyChanges,
+  needsNewPeriodSetupReminder,
   computeWeeklyStats,
   computeMonthlyStats,
   buildWeeklySummaryContent,
@@ -263,30 +263,30 @@ describe("new period reminder", () => {
     expect(newPeriodReminderDayKey(midday)).toBe("");
   });
 
-  it("treats a budget as untouched when only the auto-seeded sedekah exists", () => {
-    expect(isBudgetWithoutDailyChanges(makeBudget())).toBe(true);
+  it("reminds when income or fixed expenses have not been adjusted", () => {
+    // No income and no fixed expenses => remind.
+    expect(needsNewPeriodSetupReminder(makeBudget({ husbandIncome: 0, wifeIncome: 0, husbandFixed: [], wifeFixed: [] }))).toBe(true);
+    // Income set but fixed expenses still empty => remind.
+    expect(needsNewPeriodSetupReminder(makeBudget({ husbandIncome: 5000000, wifeIncome: 0, husbandFixed: [], wifeFixed: [] }))).toBe(true);
+    // Fixed expenses set but income still zero => remind.
     expect(
-      isBudgetWithoutDailyChanges(
-        makeBudget({
-          husbandDailyFromSalary: [
-            { id: "s1", name: "Sedekah Jariyah", amount: 30000, method: "Auto Donate" }
-          ]
-        })
+      needsNewPeriodSetupReminder(
+        makeBudget({ husbandIncome: 0, wifeIncome: 0, husbandFixed: [{ id: "h1", name: "Listrik", amount: 500000 }], wifeFixed: [] })
       )
     ).toBe(true);
+    // Both adjusted => no reminder.
     expect(
-      isBudgetWithoutDailyChanges(
+      needsNewPeriodSetupReminder(
         makeBudget({
-          husbandDailyFromSalary: [
-            { id: "s1", name: "Sedekah Jariyah", amount: 30000, method: "Auto Donate" },
-            { id: "d1", name: "Kopi", amount: 15000, method: "Cash" }
-          ]
+          husbandIncome: 5000000,
+          wifeIncome: 3000000,
+          husbandFixed: [{ id: "h1", name: "Listrik", amount: 500000 }],
+          wifeFixed: []
         })
       )
     ).toBe(false);
-    expect(
-      isBudgetWithoutDailyChanges(makeBudget({ wifeDailyFromSavings: [{ id: "d2", name: "Obat", amount: 50000 }] }))
-    ).toBe(false);
+    // Missing budget doc => remind.
+    expect(needsNewPeriodSetupReminder(null)).toBe(true);
   });
 
   it("builds a bilingual new-period reminder card", () => {
@@ -300,12 +300,12 @@ describe("new period reminder", () => {
     const idCard = buildNewPeriodReminderContent("id", budget, { createdAt: "2026-12-21T12:05:00.000Z" });
     expect(idCard.html).toContain("Periode baru sudah siap");
     expect(idCard.html).toContain("January 2027");
-    expect(idCard.html).toContain("belum ada transaksi harian");
+    expect(idCard.html).toContain("pendapatan atau fixed expense belum disesuaikan");
     expect(idCard.html).toContain("sekali sehari");
 
     const enCard = buildNewPeriodReminderContent("en", budget, { createdAt: "2026-12-21T12:05:00.000Z" });
     expect(enCard.html).toContain("New period is ready");
-    expect(enCard.html).toContain("no daily transactions");
+    expect(enCard.html).toContain("income amounts or fixed expenses");
     expect(enCard.html).toContain("once per day");
   });
 });
