@@ -11,7 +11,7 @@
     "send-push": "node send-push.js"
   },
   "dependencies": {
-    "firebase-admin": "^14.5.1",
+    "firebase-admin": "^14.7.0",
     "monthly-budget": "file:.."
   }
 }
