@@ -64,7 +64,25 @@ describe("createBudgetFromPrevious", () => {
     expect(next.wifeFixed[0].id).not.toBe("old-w");
   });
 
-  it("always seeds the routine sadaqah in the husband's salary bucket", () => {
+  it("seeds the routine sadaqah from the previous period amount", () => {
+    const prev = budgetWith({
+      husbandDailyFromSalary: [
+        { id: "s1", name: "Sedekah Jariyah", amount: 50_000, method: "Auto Donate" },
+        { id: "d1", name: "Kopi", amount: 15_000, method: "Cash" }
+      ]
+    });
+    const next = createBudgetFromPrevious("2026-11", prev);
+
+    expect(next.husbandDailyFromSalary).toHaveLength(1);
+    expect(next.husbandDailyFromSalary[0]).toMatchObject({
+      name: "Sedekah Jariyah",
+      amount: 50_000,
+      method: "Auto Donate"
+    });
+    expect(next.wifeDailyFromSavings).toEqual([]);
+  });
+
+  it("falls back to Rp 30.000 when the previous period has no sadaqah entry", () => {
     const next = createBudgetFromPrevious("2026-11", budgetWith());
 
     expect(next.husbandDailyFromSalary).toHaveLength(1);
@@ -73,7 +91,6 @@ describe("createBudgetFromPrevious", () => {
       amount: 30_000,
       method: "Auto Donate"
     });
-    expect(next.wifeDailyFromSavings).toEqual([]);
   });
 });
 
