@@ -216,7 +216,7 @@ export function createEmptyBudget(id: string): MonthBudget {
  * Build a fresh period from the previous one: fixed expenses are copied but
  * unchecked, income is kept, and the routine sadaqah opens the husband's
  * salary bucket. The sadaqah amount follows the previous period's Sedekah
- * Jariyah entry when present, otherwise it falls back to Rp 30.000.
+ * Jariyah entry when present, otherwise it falls back to Rp 31.000.
  * Shared by the dashboard's month-card creation and by the quick-add dialog
  * when the active period does not exist yet.
  */
@@ -237,7 +237,7 @@ export function createBudgetFromPrevious(id: string, prev: MonthBudget): MonthBu
     return name === "sedekah jariyah";
   });
   const prevAmount = Number(prevSadaqah?.amount);
-  const sadaqahAmount = Number.isFinite(prevAmount) && prevSadaqah ? Math.max(0, Math.round(prevAmount)) : 30000;
+  const sadaqahAmount = Number.isFinite(prevAmount) && prevSadaqah ? Math.max(0, Math.round(prevAmount)) : 31000;
 
   budget.husbandDailyFromSalary = [
     { id: makeId(), name: "Sedekah Jariyah", amount: sadaqahAmount, method: "Auto Donate" }

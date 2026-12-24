@@ -82,13 +82,13 @@ describe("createBudgetFromPrevious", () => {
     expect(next.wifeDailyFromSavings).toEqual([]);
   });
 
-  it("falls back to Rp 30.000 when the previous period has no sadaqah entry", () => {
+  it("falls back to Rp 31.000 when the previous period has no sadaqah entry", () => {
     const next = createBudgetFromPrevious("2026-11", budgetWith());
 
     expect(next.husbandDailyFromSalary).toHaveLength(1);
     expect(next.husbandDailyFromSalary[0]).toMatchObject({
       name: "Sedekah Jariyah",
-      amount: 30_000,
+      amount: 31_000,
       method: "Auto Donate"
     });
   });
