@@ -236,7 +236,8 @@ export function createBudgetFromPrevious(id: string, prev: MonthBudget): MonthBu
     const name = String(item.name ?? "").trim().toLowerCase();
     return name === "sedekah jariyah";
   });
-  const sadaqahAmount = Math.max(0, Math.round(Number(prevSadaqah?.amount) || 30000));
+  const prevAmount = Number(prevSadaqah?.amount);
+  const sadaqahAmount = Number.isFinite(prevAmount) && prevSadaqah ? Math.max(0, Math.round(prevAmount)) : 30000;
 
   budget.husbandDailyFromSalary = [
     { id: makeId(), name: "Sedekah Jariyah", amount: sadaqahAmount, method: "Auto Donate" }
